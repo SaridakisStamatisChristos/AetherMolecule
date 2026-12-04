@@ -16,8 +16,11 @@ if ($LASTEXITCODE -ne 0) { throw 'External baseline connection unavailable' }
 $group = 'AetherMolecule-CI-' + [guid]::NewGuid().ToString()
 try {
     foreach ($program in $programs) {
-        New-NetFirewallRule -DisplayName "$group-$([guid]::NewGuid())" -Group $group -Direction Outbound -Action Block -Profile Any -Program $program -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0') | Out-Null
+        New-NetFirewallRule -DisplayName "$group-$([guid]::NewGuid())" -Group $group -Direction Outbound -Action Block -Profile Any -Program $program -RemoteAddress Any | Out-Null
     }
+    $rules = @(Get-NetFirewallRule -Group $group -PolicyStore ActiveStore)
+    if ($rules.Count -ne $programs.Count) { throw 'Firewall rules not active' }
+    # Windows Filtering Platform normally permits local loopback. The smoke must prove it, not assume it.
     & $python scripts/network_denied_smoke.py $Output
     if ($LASTEXITCODE -ne 0) { throw 'Isolated Windows smoke failed' }
 } finally {

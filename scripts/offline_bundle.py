@@ -23,8 +23,8 @@ def wheel_inventory(wheelhouse,out):
         sha=hashlib.sha256(wheel.read_bytes()).hexdigest()
         with zipfile.ZipFile(wheel) as z:
             names=z.namelist()
-            metadata=[n for n in names if n.endswith(".dist-info/METADATA")]
-            assert len(metadata)==1
+            metadata=[n for n in names if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
+            assert len(metadata)==1,(wheel.name,metadata)
             m=BytesParser(policy=default).parsebytes(z.read(metadata[0]))
             name,version=m["Name"],m["Version"]
             assert name and version
