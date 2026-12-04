@@ -12,7 +12,7 @@ POLICY = "as_imported_sanitized:v1"
 FP_PROFILE = "morgan:binary:r2:2048:chiral:connectivity:v1"
 
 class DomainError(ValueError):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
 
@@ -32,7 +32,7 @@ class Fingerprint:
     version: str
     hex_bits: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if len(self.hex_bits) != 512 or len(bytes.fromhex(self.hex_bits)) != 256:
             raise DomainError("invalid_fingerprint", "Expected 2048 bits")
 
