@@ -107,3 +107,17 @@ def test_real_api_cli_sdk_contract(tmp_path):
         assert p.inspect(a["id"])==before
     finally:
         server.shutdown();server.server_close();thread.join(timeout=10)
+
+def test_paged_duplicate_counts_independent_of_filters(tmp_path):
+    p=Project(tmp_path/"lab",create=True)
+    records=p.import_bytes(b"CCO alpha\nOCC beta\nO gamma\ninvalid bad\n","smiles")["records"]
+    p.tag(records[0]["id"],"marked")
+    p.tag(records[2]["id"],"marked")
+    all_rows=p.page(limit=50,sort="name")["items"]
+    assert {r["name"]:r["duplicates"] for r in all_rows}=={"alpha":2,"beta":2,"gamma":1,"bad":0}
+    assert [r["name"] for r in p.page(duplicates=True,sort="name")["items"]]==["alpha","beta"]
+    filtered=p.page(tag="marked",duplicates=True)
+    assert filtered["total"]==1 and filtered["items"][0]["name"]=="alpha" and filtered["items"][0]["duplicates"]==2
+    assert [r["name"] for r in p.page(duplicates=True,sort="name",limit=1,offset=1)["items"]]==["beta"]
+    p.edit(records[1]["id"],records[1]["revision"],"CC")
+    assert p.page(duplicates=True)["total"]==0

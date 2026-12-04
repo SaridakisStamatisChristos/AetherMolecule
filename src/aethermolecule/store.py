@@ -228,22 +228,27 @@ class Project:
             raise DomainError("limit","Invalid filter")
         order={"id":"r.id","name":"r.name COLLATE NOCASE,r.id","ordinal":"r.ordinal,r.id","graph":"v.graph_key,r.id"}.get(sort)
         if order is None:raise DomainError("sort","Unsupported sort")
+        # Aggregate duplicate counts once per collection before filtering/page slicing.
+        # Counts must describe the entire collection, not the filtered page.
+        cte="""WITH duplicate_counts AS (
+            SELECT v2.graph_key,count(*) AS n FROM collection_memberships m2
+            JOIN records r2 ON r2.id=m2.record_id JOIN revisions v2 ON v2.id=r2.current_revision
+            WHERE m2.collection_id=? GROUP BY v2.graph_key) """
         base=""" FROM records r JOIN collection_memberships m ON m.record_id=r.id
-                LEFT JOIN revisions v ON v.id=r.current_revision WHERE m.collection_id=?"""
-        args=[collection]
+                LEFT JOIN revisions v ON v.id=r.current_revision
+                LEFT JOIN duplicate_counts dup ON dup.graph_key=v.graph_key WHERE m.collection_id=?"""
+        args=[collection,collection]
         if q:
             base+=" AND (instr(lower(r.name),lower(?))>0 OR instr(r.original,?)>0 OR instr(coalesce(json_extract(v.graph_json,'$.smiles'),''),?)>0)"
             args.extend([q,q,q])
         if tag:
             base+=" AND EXISTS(SELECT 1 FROM tags t WHERE t.record_id=r.id AND t.tag=?)";args.append(tag)
-        duplicate_sql="""(SELECT count(*) FROM records r2 JOIN collection_memberships m2 ON m2.record_id=r2.id
-            JOIN revisions v2 ON v2.id=r2.current_revision WHERE m2.collection_id=m.collection_id AND v2.graph_key=v.graph_key)"""
-        if duplicates:base+=" AND "+duplicate_sql+">1"
+        if duplicates:base+=" AND coalesce(dup.n,0)>1"
         with closing(self.connect()) as c:
             c.execute("BEGIN")
             if not c.execute("SELECT 1 FROM collections WHERE id=?",(collection,)).fetchone():raise DomainError("collection","Unknown collection")
-            total=c.execute("SELECT count(*)"+base,args).fetchone()[0]
-            rows=[dict(r) for r in c.execute("SELECT r.id,r.name,r.ordinal,r.current_revision,r.error_json,v.graph_key, "+duplicate_sql+" AS duplicates"+base+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*args,limit,offset])]
+            total=c.execute(cte+"SELECT count(*)"+base,args).fetchone()[0]
+            rows=[dict(r) for r in c.execute(cte+"SELECT r.id,r.name,r.ordinal,r.current_revision,r.error_json,v.graph_key, coalesce(dup.n,0) AS duplicates"+base+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*args,limit,offset])]
             for row in rows:
                 row["tags"]=[x[0] for x in c.execute("SELECT tag FROM tags WHERE record_id=? ORDER BY tag",(row["id"],))]
                 row["error"]=json.loads(row.pop("error_json") or "null")
