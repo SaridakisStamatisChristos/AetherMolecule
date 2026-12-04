@@ -1,0 +1,9 @@
+{
+  "width": 640,
+  "height": 360,
+  "fps": 12,
+  "seconds": 2,
+  "theme": "laboratory",
+  "labels": true,
+  "timeline": "label_reveal"
+}

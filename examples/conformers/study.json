@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "name": "computed-geometry-study",
+  "collection": "default",
+  "operations": [
+    {
+      "kind": "descriptors",
+      "profile": "basic_v1"
+    },
+    {
+      "kind": "conformers",
+      "count": 2,
+      "force_field": "MMFF94",
+      "max_iterations": 200
+    }
+  ],
+  "seed": 1729,
+  "resources": {
+    "workers": 1,
+    "timeout_seconds_per_item": 30
+  },
+  "outputs": [
+    "json",
+    "csv",
+    "sdf",
+    "markdown"
+  ]
+}

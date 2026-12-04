@@ -1,0 +1,9 @@
+smiles,name
+O,Water
+CCO,Ethanol
+CC(=O)O,Acetic acid
+c1ccccc1,Benzene
+[13CH4],Carbon-13 methane
+[Na+].[Cl-],Sodium chloride representation
+F[C@H](Cl)Br,Teaching stereochemical example A
+F[C@@H](Cl)Br,Teaching stereochemical example B

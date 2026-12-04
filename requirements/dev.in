@@ -1,0 +1,9 @@
+# Exact direct dependencies; the packaging lane resolves and hash-locks the complete
+# platform-specific dependency closure, including conditional dependencies.
+setuptools==80.9.0
+wheel==0.45.1
+build==1.3.0
+pytest==8.4.2
+playwright==1.57.0
+ruff==0.11.13
+mypy==1.16.1

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aethermolecule"
+version = "1.0.0rc1"
+description = "Local-first educational molecular informatics laboratory"
+requires-python = ">=3.11,<3.13"
+dependencies = ["rdkit==2025.9.4", "numpy==2.3.5", "Pillow==12.3.0"]
+
+[project.optional-dependencies]
+test = ["pytest==8.4.2"]
+ui = ["playwright==1.57.0"]
+
+[project.scripts]
+aethermolecule = "aethermolecule.cli:main"
+amol = "aethermolecule.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"aethermolecule.web" = ["*.html", "*.css", "*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--ignore=tests/ui"
