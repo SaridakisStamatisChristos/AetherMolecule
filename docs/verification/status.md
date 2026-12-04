@@ -14,3 +14,9 @@ At 1ba640956ff7f084a08d3be1aa46147a3b4c2bf1 all seven scoped jobs passed (run 47
 - E4–E5: three example specifications and execution script, installers and new clean offline package lane; final example/operator validation and network-denied launch remain.
 - F1–F5: scoped independent and adversarial tests; new measured workload lane (no numbers claimed until actual execution). Complete mutation/property/static checks, target-machine performance and exact final release acceptance remain.
 Project licensing decision has not been made. No G–L work, no sibling changes, no release tag. Keep the PR draft until all required gates pass.
+
+## Recovery continuation (unverified until exact-head CI)
+- Bounded one/two-worker experiments now use a single fenced publication coordinator; actual cancel/resume and serial equivalence tests added.
+- Staged backup publication, explicit manifest verification and restore-to-new-location added; corrupt backup tests included.
+- Proper-rotation alignment now returns explicit mapping, transform and RMSD for same-revision conformers. Browser reports RMSD; superposed visualization remains open.
+- Actual deterministic PNG frame ZIP export is independent of FFmpeg, with per-frame hashes and rational frame times. Browser and CLI expose the archive. No dynamics claim.

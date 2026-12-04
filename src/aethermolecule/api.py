@@ -15,7 +15,7 @@ from .store import Project,new_id
 from .services import chemistry
 from .experiments import Runner
 from .analytics import counts
-from .render import publish,scene_from_set
+from .render import publish,scene_from_set,compare_conformers
 from .geometry import distance
 from .themes import THEMES
 
@@ -173,8 +173,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path[2]=="report":return self.send_json(r.report(rid))
             if len(path)==2 and path[0]=="artifacts":
                 ref,data=p.artifact(id_value(path[1]));fmt=ref["format"]
-                ext={"csv-raw":"csv","markdown":"md"}.get(fmt,fmt)
-                typ={"json":"application/json","csv":"text/csv","csv-raw":"text/csv","sdf":"chemical/x-mdl-sdfile","markdown":"text/markdown","svg":"image/svg+xml","png":"image/png","mp4":"video/mp4"}[fmt]
+                ext={"csv-raw":"csv","markdown":"md","frames":"zip"}.get(fmt,fmt)
+                typ={"json":"application/json","csv":"text/csv","csv-raw":"text/csv","sdf":"chemical/x-mdl-sdfile","markdown":"text/markdown","svg":"image/svg+xml","png":"image/png","mp4":"video/mp4","frames":"application/zip"}[fmt]
                 return self.send_data(data,typ,attachment=ref["id"]+"."+ext)
             raise DomainError("route_missing","Unknown GET route")
         obj=self.body()
@@ -217,6 +217,9 @@ class Handler(BaseHTTPRequestHandler):
             scene=scene_from_set(p.get_conformer_set(id_value(obj["set_id"]),id_value(obj["revision"])),obj["index"])
             a=integer(obj["a"],0,len(scene["coordinates"])-1);b=integer(obj["b"],0,len(scene["coordinates"])-1)
             return self.send_json({"distance":distance(scene["coordinates"][a],scene["coordinates"][b]),"unit":"angstrom","revision":scene["revision"],"conformer_id":scene["conformer_id"],"a":a,"b":b})
+        if path==["align"]:
+            fields(obj,["revision","a_set","a_index","b_set","b_index"],["subset"])
+            return self.send_json(compare_conformers(p,id_value(obj["revision"]),id_value(obj["a_set"]),obj["a_index"],id_value(obj["b_set"]),obj["b_index"],obj.get("subset","heavy")))
         if path==["compare"]:
             fields(obj,["a","b","a_revision","b_revision"])
             def f(record,revision):

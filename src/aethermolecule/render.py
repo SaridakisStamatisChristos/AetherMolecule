@@ -86,6 +86,7 @@ def video(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=
     encoder=shutil.which("ffmpeg")
     if not encoder:raise DomainError("optional_missing","FFmpeg unavailable; SVG/PNG exports remain available")
     n=fps*seconds
+    if width*height*n>120_000_000:raise DomainError("limit","Total pixel budget exceeded")
     with tempfile.TemporaryDirectory(prefix="amol-film-") as root:
         path=Path(root)
         for i in range(n):
@@ -123,7 +124,51 @@ def publish(project,record,revision,fmt="svg",theme="laboratory",set_id=None,ind
         if fmt=="svg":data=render_svg(scene,width,height,theme=theme,labels=labels)
         elif fmt=="png":data=render_png(scene,width=width,height=height,theme=theme,labels=labels)
         elif fmt=="mp4":data,timeline=video(scene,width,height,theme=theme)
+        elif fmt=="frames":data,timeline=frame_bundle(scene,width,height,theme=theme)
         else:raise DomainError("format","Unsupported rendering format")
         meta={"scene":scene,"theme":theme,"width":width,"height":height,"labels":labels}
-        if fmt=="mp4":meta["timeline"]=timeline
+        if fmt in {"mp4","frames"}:meta["timeline"]=timeline
     return project.publish_render(revision,fmt,data,meta)
+
+def compare_conformers(project,revision,a_set,a_index,b_set,b_index,subset="heavy"):
+    """Same immutable revision only. Hydrogen order is accepted only when explicit topology agrees."""
+    from .geometry import alignment
+    a=scene_from_set(project.get_conformer_set(a_set,revision),a_index)
+    b=scene_from_set(project.get_conformer_set(b_set,revision),b_index)
+    if any(a[k]!=b[k] for k in ("atom_map","elements","bonds")):
+        raise DomainError("mapping","Conformer atom correspondence differs")
+    if subset not in {"heavy","all"}:raise DomainError("mapping","Choose heavy or all atoms")
+    indices=[i for i,e in enumerate(a["elements"]) if subset=="all" or (e!="H" and a["atom_map"][i] is not None)]
+    fit=alignment([a["coordinates"][i] for i in indices],[b["coordinates"][i] for i in indices])
+    transformed=(points(a["coordinates"])@np.asarray(fit["rotation"])+np.asarray(fit["translation"])).tolist()
+    # Derived coordinates are not stored as a new molecular conformer.
+    return {"revision":revision,"a_conformer":a["conformer_id"],"b_conformer":b["conformer_id"],
+            "a_coordinate_digest":a["coordinate_digest"],"b_coordinate_digest":b["coordinate_digest"],
+            "subset":subset,"indices":indices,"correspondence":"explicit fixed atom order; no symmetry permutation",
+            "rmsd":fit["rmsd"],"unit":"angstrom","rotation":fit["rotation"],"translation":fit["translation"],
+            "determinant":fit["determinant"],"aligned_a":transformed,"reference_b":b["coordinates"]}
+
+def frame_bundle(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=None):
+    """Bounded self-contained ZIP of actual frames; usable without an encoder."""
+    import zipfile
+    if type(fps)!=int or not 1<=fps<=30 or type(seconds)!=int or not 1<=seconds<=10 or fps*seconds>300:
+        raise DomainError("limit","Frame budget exceeded")
+    if type(width)!=int or type(height)!=int or not 128<=width<=1920 or not 128<=height<=1080:
+        raise DomainError("limit","Invalid frame dimensions")
+    n=fps*seconds
+    if width*height*n>120_000_000:raise DomainError("limit","Total pixel budget exceeded")
+    out=io.BytesIO()
+    manifest={"schema_version":1,"scene":scene,"theme":theme,"fps":fps,"width":width,"height":height,
+              "frames":[],"timeline":"rigid rotation, no molecular dynamics"}
+    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as z:
+        def add(name,data):
+            info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0));z.writestr(info,data)
+        for i in range(n):
+            if cancel and cancel():raise DomainError("cancelled","Rendering cancelled")
+            data=render_png(scene,width=width,height=height,yaw=2*math.pi*i/n,theme=theme)
+            name=f"frame-{i:04d}.png"
+            if out.tell()+len(data)>60*1024*1024:raise DomainError("limit","Frame archive byte budget exceeded")
+            add(name,data)
+            manifest["frames"].append({"path":name,"sha256":digest(data),"time_numerator":i,"time_denominator":fps})
+        add("manifest.json",canonical_json(manifest).encode())
+    return out.getvalue(),manifest

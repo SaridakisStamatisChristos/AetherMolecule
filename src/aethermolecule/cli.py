@@ -9,7 +9,7 @@ from .domain import DomainError,canonical_json
 from .store import Project
 from .services import chemistry
 from .experiments import Runner
-from .render import publish
+from .render import publish,compare_conformers
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog="aethermolecule")
@@ -38,7 +38,7 @@ def main(argv=None):
     server=sub.add_parser("serve")
     server.add_argument("project");server.add_argument("--port",type=int,default=8765)
     render=sub.add_parser("render")
-    render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4"],default="svg")
+    render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4","frames"],default="svg")
     render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
     render.add_argument("--output");render.add_argument("--width",type=int,default=960);render.add_argument("--height",type=int,default=540)
     for name in ("run","resume","cancel","status","export"):
@@ -47,6 +47,9 @@ def main(argv=None):
         if name=="resume":q.add_argument("--recover",action="store_true")
         if name=="export":
             q.add_argument("--format",required=True);q.add_argument("--output")
+    align=sub.add_parser("align")
+    align.add_argument("project");align.add_argument("revision");align.add_argument("a_set");align.add_argument("b_set")
+    align.add_argument("--a-index",type=int,default=0);align.add_argument("--b-index",type=int,default=0);align.add_argument("--subset",choices=["heavy","all"],default="heavy")
     restore=sub.add_parser("restore")
     restore.add_argument("project");restore.add_argument("destination")
     try:
@@ -71,6 +74,7 @@ def main(argv=None):
             elif c=="similar":result=db.similarity(a.record,a.top,a.threshold)
             elif c=="backup":result=db.backup(a.destination)
             elif c=="restore":result=Project.restore(a.project,a.destination)
+            elif c=="align":result=compare_conformers(db,a.revision,a.a_set,a.a_index,a.b_set,a.b_index,a.subset)
             elif c=="analyze":result=db.analyze(a.collection,a.cutoff)
             elif c=="parent-view":
                 row=db.inspect(a.record);result=db.parent_view(a.record,row["revision"],a.fragment,a.commit)

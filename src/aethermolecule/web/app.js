@@ -185,3 +185,17 @@ listen("resumeRun","click",async()=>{if(runId){await api("runs/"+runId+"/resume"
 listen("refreshRun","click",async()=>{await listRuns();if(runId)await pollRun(runId);});
 listen("exportRun","click",async()=>{if(!runId)throw Error("Select a saved run");const ref=await job("runs/"+runId+"/export",{format:$("reportFormat").value});link("reports",ref,"Download "+ref.format+" report · "+ref.sha.slice(0,10));message("globalStatus","Report stored with content hash");});
 start().catch(e=>message("globalStatus",errorMessage(e),true));
+
+let pinnedConformer=null;
+listen("pinConformer","click",()=>{
+  if(!conformer)return;
+  pinnedConformer={revision:conformer.revision,set:conformer.set_id,index:sceneIndex};
+  message("alignmentStatus","Pinned computed conformer "+conformer.conformers[sceneIndex].id.slice(0,8));
+});
+listen("alignConformer","click",async()=>{
+  if(!conformer||!pinnedConformer)throw Error("Pin a conformer first");
+  if(conformer.revision!==pinnedConformer.revision)throw Error("Alignment requires the same graph revision");
+  const c=conformer,ix=sceneIndex;
+  const r=await api("align",{revision:c.revision,a_set:c.set_id,a_index:ix,b_set:pinnedConformer.set,b_index:pinnedConformer.index,subset:"heavy"});
+  if(conformer===c&&sceneIndex===ix)message("alignmentStatus","Proper-rotation RMSD "+r.rmsd.toFixed(5)+" Å · "+r.indices.length+" explicitly mapped heavy atoms (no symmetry permutation)");
+});

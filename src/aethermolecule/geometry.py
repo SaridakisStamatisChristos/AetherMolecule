@@ -8,22 +8,30 @@ def points(x):
         raise DomainError("geometry", "Expected finite Nx3 coordinates")
     return p
 
-def rmsd(a,b, mapping=None):
-    a,b = points(a),points(b)
+def alignment(a,b,mapping=None):
+    """Align A onto B using an explicitly ordered correspondence; proper rotations only."""
+    a,b=points(a),points(b)
     if mapping is not None:
         if len(mapping)!=len(a) or len(set(mapping))!=len(mapping) or any(type(i)!=int or not 0<=i<len(b) for i in mapping):
-            raise DomainError("mapping", "Invalid atom correspondence")
-        b = b[mapping]
-    if a.shape != b.shape:
-        raise DomainError("mapping", "Coordinate counts differ")
-    x,y = a-a.mean(0),b-b.mean(0)
-    if min(np.linalg.matrix_rank(x),np.linalg.matrix_rank(y)) < 2:
-        raise DomainError("degenerate", "Alignment rank below two")
-    u,_,vt = np.linalg.svd(x.T @ y)
-    correction = np.eye(3)
-    correction[-1,-1] = 1 if np.linalg.det(u @ vt)>0 else -1
-    r = u @ correction @ vt
-    return float(np.sqrt(np.mean(np.sum((x@r-y)**2,axis=1))))
+            raise DomainError("mapping","Invalid atom correspondence")
+        b=b[mapping]
+    if a.shape!=b.shape:
+        raise DomainError("mapping","Coordinate counts differ")
+    x,y=a-a.mean(0),b-b.mean(0)
+    if min(np.linalg.matrix_rank(x),np.linalg.matrix_rank(y))<2:
+        raise DomainError("degenerate","Alignment rank below two")
+    u,_,vt=np.linalg.svd(x.T@y)
+    correction=np.eye(3)
+    correction[-1,-1]=1 if np.linalg.det(u@vt)>0 else -1
+    r=u@correction@vt
+    t=b.mean(0)-a.mean(0)@r
+    aligned=a@r+t
+    return {"rmsd":float(np.sqrt(np.mean(np.sum((aligned-b)**2,axis=1)))),
+            "rotation":r.tolist(),"translation":t.tolist(),"determinant":float(np.linalg.det(r)),
+            "aligned":aligned.tolist(),"unit":"angstrom","mapping":list(mapping) if mapping is not None else list(range(len(a)))}
+
+def rmsd(a,b,mapping=None):
+    return alignment(a,b,mapping)["rmsd"]
 
 def distance(a,b):
     p=points([a,b])
