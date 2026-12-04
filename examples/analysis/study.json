@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "exact-similarity-study",
+  "collection": "default",
+  "operations": [
+    {
+      "kind": "descriptors",
+      "profile": "basic_v1"
+    },
+    {
+      "kind": "fingerprints",
+      "profile": "morgan_r2_2048_chiral"
+    }
+  ],
+  "seed": 1729,
+  "resources": {
+    "workers": 1,
+    "timeout_seconds_per_item": 30
+  },
+  "outputs": [
+    "json",
+    "csv",
+    "sdf",
+    "markdown"
+  ]
+}

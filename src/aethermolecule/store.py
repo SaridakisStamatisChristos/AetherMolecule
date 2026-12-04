@@ -293,6 +293,8 @@ class Project:
         before=self.inspect(record,expected_revision)
         if not before["graph"]:raise DomainError("invalid_graph","No graph for editing")
         graph=chemistry("identity",text=smiles,policy=before["graph"]["policy"]); rid=new_id()
+        if "normalization_history" in before["graph"]:
+            graph["normalization_history"]=before["graph"]["normalization_history"]
         with self.transaction() as c:
             r=c.execute("SELECT current_revision FROM records WHERE id=?",(record,)).fetchone()
             if r is None or r[0]!=expected_revision or expected_revision is None:

@@ -172,7 +172,7 @@ class Runner:
             rows=[]
             for row in c.execute("SELECT * FROM run_records WHERE run_id=? ORDER BY ordinal",(rid,)):
                 x=dict(row);x["result"]=json.loads(x["result"]) if x["result"] else None;rows.append(x)
-        deterministic=[{**r,"result":r["result"]["data"] if r["result"] else None} for r in rows]
+        deterministic=[{**{k:v for k,v in r.items() if k not in {"run_id","result"}},"result":r["result"]["data"] if r["result"] else None} for r in rows]
         return {"schema_version":1,"run":status,"manifest":frozen,"records":rows,
                 "result_digest":digest(canonical_json(deterministic).encode()),
                 "limitations":["Computed descriptors and conformers are method-dependent estimates.","No measured or biological claims."],

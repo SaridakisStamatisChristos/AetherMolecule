@@ -20,5 +20,8 @@ def main():
         stream=probe["streams"][0]
         assert (stream["width"],stream["height"],stream["r_frame_rate"],int(stream["nb_read_frames"]))==(640,360,"12/1",24)
         subprocess.run(["ffmpeg","-v","error","-i",str(film),"-frames:v","1","-y",str(out/"first-frame.png")],check=True)
+        from PIL import Image
+        im=Image.open(out/"first-frame.png").convert("RGB")
+        assert len(set(im.getdata()))>10, "Blank rendered frame"
         (out/"probe.json").write_text(json.dumps({"timeline":timeline,"probe":probe},indent=2))
 if __name__=="__main__":main()

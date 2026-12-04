@@ -1,16 +1,16 @@
-# Evidence status — ongoing A–F implementation
-Initial foundation, not a release candidate. No stage is declared fully closed.
-- A0: standalone Linux smoke and Windows/Ubuntu Python 3.11/3.12 CI smoke succeeded at 7a351316d0ae; full bundled license inventory and renderer decision acceptance pending.
-- A1: pinned runtime dependencies, scripts and CI; wheel/sdist clean install, offline wheelhouse and full lock/asset manifest pending.
-- A2: SMILES, CSV and MOL/SDF import, raw input digest, record-level errors and worker timeout implemented; streaming/offset completeness, strict malformed cases and memory enforcement outstanding.
-- A3: versioned canonical graph, append-only edits, explicit revision checkout, editor and revision cache separation implemented; parent view, mapping audit and full roundtrip oracles outstanding.
-- A4: SQLite migrations, collection membership, tags, input and report/render blobs, backup verification implemented; crash/fault tests, consistent backup failure cleanup and restore gate outstanding.
-- A5: core CLI, SDK and serve/render/run/exports; wheel invocation and typed parity gates outstanding.
-- B1–B5: descriptor/fingerprint/similarity/SMARTS/clustering kernels; caches, filters and highlighted searches; exact matrix/statistics/plots, complete pagination and reference fixtures remain.
-- C1–C3: conformer and geometry kernels, durable conformer sets, CPU projection; full optimization and geometry acceptance pending.
-- C4–C5: snapshot experiments, fenced publication, record checkpoints, cancellation/resume and CSV/JSON/SDF/Markdown exports; scoped CI passed f1ad2ff1f340. Crash recovery, real in-flight cancellation, full metadata roundtrip, multiworker mode and reproducibility pack gates outstanding.
-- D1–D5: local HTTP application, import, filters, graph editor, revision navigation, CPU 3D viewer, comparison, experiments and report downloads implemented; real browser/video scoped run pending, plus full UX/stale/keyboard/cancel-resume/compare alignment gates.
-- E1–E3: four themes, SVG/PNG and FFmpeg rotation implementation; actual visual review, figure composer and full video progress/frame fallback outstanding.
-- E4–E5: initial teaching project and installer scripts; remaining examples, offline wheelhouse, clean target OS operator tests outstanding.
-- F1–F5: scoped independent tests exist, but full adversarial, performance, cross-platform browser/video, offline, packaging and release gates open.
-G–L not started. No performance, security, or scientific validity claims. Do not merge as v1.0.
+# A0–F development checkpoint (not v1.0)
+At 1ba640956ff7f084a08d3be1aa46147a3b4c2bf1 all seven scoped jobs passed (run 47295226105). The new package/examples/benchmark and recovery checks must execute on their own exact commit before being credited.
+- A0: RDKit native smoke passed on four OS/Python combinations; full bundled platform-specific license inventory remains.
+- A1: runtime pins and install scripts; new wheel/sdist and hashed offline bundle lane. Complete build/dev transitive lock and OS-level network-denial proof remain.
+- A2: four input formats, two-pass bounded batch import, offsets, raw bytes, typed record errors; exhaustive malformed format/roundtrip fixtures and strict Windows memory enforcement remain.
+- A3: versioned identity, parent view, revisions, normalization history, graph edits; independent mapping and representation-roundtrip acceptance remains.
+- A4: SQLite migration, immutable blobs, backups and verification; backup failure cleanup, transaction fault injection, explicit restore/recovery proof remain.
+- A5: SDK and CLI; new fresh wheel invocation gate. Complete public contract parity/exit/schema review remains.
+- B1–B5: descriptor/fingerprint kernels, exact Tanimoto, bounded SMARTS, clustering, matrix, descriptive statistics and histograms; full reference fixture coverage, search pagination/UI and rendered statistical plots remain.
+- C1–C3: seeded ETKDG, explicit optimization, geometry kernels, persistent conformer sets, CPU projection; full optimization/nonconvergence/roundtrip acceptance and aligned conformer comparison interface remain.
+- C4–C5: typed snapshots, fenced checkpoints, serial runs, cancel/resume, hashed exports; new actual killed-process replay test. In-flight cancellation, two-worker execution, complete SDF metadata and portable reproducibility pack remain.
+- D1–D5: actual browser workflows verified on both OSes; project switching, comprehensive keyboard/viewport/stale-response testing, comparison alignment, explicit normalization interface and browser cancel/resume remain.
+- E1–E3: four themes, SVG/PNG, actual FFmpeg video; contact-sheet review, figure composer and frame-only fallback/progress remain.
+- E4–E5: three example specifications and execution script, installers and new clean offline package lane; final example/operator validation and network-denied launch remain.
+- F1–F5: scoped independent and adversarial tests; new measured workload lane (no numbers claimed until actual execution). Complete mutation/property/static checks, target-machine performance and exact final release acceptance remain.
+Project licensing decision has not been made. No G–L work, no sibling changes, no release tag. Keep the PR draft until all required gates pass.
