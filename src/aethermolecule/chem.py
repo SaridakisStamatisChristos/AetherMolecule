@@ -1,0 +1,168 @@
+"""Only module handling mutable RDKit objects."""
+from __future__ import annotations
+import math
+from rdkit import Chem, rdBase, DataStructs
+from rdkit.Chem import AllChem, Crippen, Descriptors, Lipinski, rdMolDescriptors, rdFingerprintGenerator, rdDepictor
+from rdkit.Chem.Draw import rdMolDraw2D
+from .domain import DomainError, MAX_TEXT, MAX_HEAVY_ATOMS, MAX_ATOMS, POLICY, FP_PROFILE, graph_key, digest, canonical_json
+
+VERSION = rdBase.rdkitVersion
+
+def parse(text: str, fmt: str = "smiles"):
+    if not isinstance(text, str) or not text.strip():
+        raise DomainError("empty", "Empty molecular input")
+    if fmt == "smiles":
+        if len(text) > MAX_TEXT:
+            raise DomainError("limit", "SMILES exceeds limit")
+        p = Chem.SmilesParserParams()
+        p.parseName = False
+        p.allowCXSMILES = False
+        p.removeHs = False
+        m = Chem.MolFromSmiles(text.strip(), p)
+    elif fmt == "mol":
+        if len(text.encode("utf-8")) > 2 * 1024 * 1024:
+            raise DomainError("limit", "MOL record exceeds limit")
+        m = Chem.MolFromMolBlock(text, sanitize=True, removeHs=False, strictParsing=True)
+    else:
+        raise DomainError("format", "Unsupported graph format")
+    if m is None or m.GetNumAtoms() == 0:
+        raise DomainError("invalid_graph", "RDKit could not sanitize molecular graph")
+    if m.GetNumHeavyAtoms() > MAX_HEAVY_ATOMS or m.GetNumAtoms() > MAX_ATOMS:
+        raise DomainError("limit", "Graph exceeds atom limit")
+    return m
+
+def identity(text: str, fmt: str = "smiles", policy: str = POLICY) -> dict:
+    m = parse(text, fmt)
+    if policy != POLICY:
+        raise DomainError("policy", "Unknown identity policy")
+    # Explicit H atoms and atom-map numbers are retained as representation features.
+    s = Chem.MolToSmiles(m, canonical=True, isomericSmiles=True)
+    c = parse(s)
+    atoms = [{"index": a.GetIdx(), "element": a.GetSymbol(), "isotope": a.GetIsotope(),
+              "charge": a.GetFormalCharge(), "explicit_h": a.GetNumExplicitHs(),
+              "implicit_h": a.GetNumImplicitHs(), "aromatic": a.GetIsAromatic(),
+              "radicals": a.GetNumRadicalElectrons(), "stereo": str(a.GetChiralTag()),
+              "atom_map": a.GetAtomMapNum()} for a in c.GetAtoms()]
+    bonds = [{"a": b.GetBeginAtomIdx(), "b": b.GetEndAtomIdx(), "type": str(b.GetBondType()),
+              "aromatic": b.GetIsAromatic(), "stereo": str(b.GetStereo()),
+              "stereo_atoms": list(b.GetStereoAtoms())} for b in c.GetBonds()]
+    return {"smiles": s, "graph_key": graph_key(s, policy, VERSION), "policy": policy,
+            "rdkit": VERSION, "sanitized": True, "atoms": atoms, "bonds": bonds,
+            "fragments": len(Chem.GetMolFrags(c))}
+
+def descriptor_values(smiles: str, revision: str) -> list[dict]:
+    m = parse(smiles)
+    registry = [
+        ("formula", "", "CalcMolFormula", lambda: rdMolDescriptors.CalcMolFormula(m)),
+        ("average_mass", "Da", "MolWt", lambda: Descriptors.MolWt(m)),
+        ("exact_mass", "Da", "CalcExactMolWt", lambda: rdMolDescriptors.CalcExactMolWt(m)),
+        ("formal_charge", "e", "GetFormalCharge", lambda: Chem.GetFormalCharge(m)),
+        ("heavy_atoms", "count", "GetNumHeavyAtoms", m.GetNumHeavyAtoms),
+        ("hbd", "count", "NumHDonors", lambda: Lipinski.NumHDonors(m)),
+        ("hba", "count", "NumHAcceptors", lambda: Lipinski.NumHAcceptors(m)),
+        ("tpsa", "angstrom^2", "CalcTPSA", lambda: rdMolDescriptors.CalcTPSA(m)),
+        ("estimated_logp", "1", "Crippen.MolLogP", lambda: Crippen.MolLogP(m)),
+        ("rotatable_bonds", "count", "CalcNumRotatableBonds.Strict", lambda: rdMolDescriptors.CalcNumRotatableBonds(m, rdMolDescriptors.NumRotatableBondsOptions.Strict)),
+        ("rings", "count", "CalcNumRings", lambda: rdMolDescriptors.CalcNumRings(m)),
+        ("fraction_csp3", "1", "CalcFractionCSP3", lambda: rdMolDescriptors.CalcFractionCSP3(m)),
+        ("fragments", "count", "GetMolFrags", lambda: len(Chem.GetMolFrags(m))),
+    ]
+    rows = []
+    for name, unit, method, fn in registry:
+        status = "ok"
+        try:
+            value = fn()
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("nonfinite")
+        except (RuntimeError, ValueError, OverflowError):
+            value, status = None, "failed"
+        rows.append(dict(name=name, unit=unit, value=value, status=status,
+                         method=method, version=VERSION, revision=revision,
+                         parameter_digest=digest(canonical_json({"registry": "basic_v1", "method": method}).encode())))
+    return rows
+
+def fingerprint(smiles: str) -> dict:
+    m = parse(smiles)
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048, includeChirality=True,
+                                                     useBondTypes=True, countSimulation=False)
+    fp = gen.GetFingerprint(m)
+    bits = bytearray(256)
+    for i in fp.GetOnBits():
+        bits[i // 8] |= 1 << (i % 8)
+    return dict(profile=FP_PROFILE, version=VERSION, hex_bits=bits.hex(), digest=digest(bytes(bits)), active=fp.GetNumOnBits())
+
+def substructure(smiles: str, query: str, chiral: bool = True, max_matches: int = 100) -> dict:
+    if not isinstance(query, str) or not query or len(query) > MAX_TEXT or not 1 <= max_matches <= 1000:
+        raise DomainError("invalid_query", "Invalid SMARTS or match limit")
+    q = Chem.MolFromSmarts(query)
+    if q is None or not 1 <= q.GetNumAtoms() <= 128:
+        raise DomainError("invalid_query", "Invalid or excessive SMARTS")
+    m = parse(smiles)
+    matches = m.GetSubstructMatches(q, useChirality=chiral, maxMatches=max_matches+1)
+    return {"matches": [list(x) for x in matches[:max_matches]], "complete": len(matches) <= max_matches,
+            "chiral": chiral, "query": query, "version": VERSION}
+
+def depiction(smiles: str, highlights: list[int] | None = None, width: int = 640, height: int = 420) -> str:
+    if not 64 <= width <= 2400 or not 64 <= height <= 2400:
+        raise DomainError("limit", "Depiction size outside limits")
+    m = parse(smiles)
+    rdDepictor.Compute2DCoords(m)
+    atoms = highlights or []
+    if any(not isinstance(i, int) or i < 0 or i >= m.GetNumAtoms() for i in atoms):
+        raise DomainError("atom_mapping", "Invalid highlighted atom index")
+    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+    drawer.DrawMolecule(m, highlightAtoms=atoms)
+    drawer.FinishDrawing()
+    return drawer.GetDrawingText()
+
+def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
+               force_field: str = "none", max_iterations: int = 200) -> dict:
+    if not 1 <= count <= 32 or not 1 <= max_iterations <= 2000 or not 0 <= root_seed < 2**63:
+        raise DomainError("limit", "Invalid conformer parameters")
+    if force_field not in {"none", "MMFF94", "MMFF94s", "UFF"}:
+        raise DomainError("force_field", "Unknown force field")
+    m = parse(smiles)
+    if len(Chem.GetMolFrags(m)) != 1:
+        raise DomainError("disconnected", "No interfragment geometry is inferred")
+    base_count = m.GetNumAtoms()
+    h = Chem.AddHs(m)
+    if h.GetNumAtoms() > MAX_ATOMS:
+        raise DomainError("limit", "Hydrogen-added graph exceeds limit")
+    seed = int(digest(canonical_json([root_seed, revision]).encode())[:16], 16) % (2**31-1)
+    p = AllChem.ETKDGv3()
+    p.randomSeed = seed
+    p.numThreads = 1
+    p.maxIterations = 100
+    p.pruneRmsThresh = 0.1
+    if force_field.startswith("MMFF") and not AllChem.MMFFHasAllMoleculeParams(h):
+        raise DomainError("unsupported_force_field", "MMFF parameters unavailable")
+    if force_field == "UFF" and not AllChem.UFFHasAllMoleculeParams(h):
+        raise DomainError("unsupported_force_field", "UFF parameters unavailable")
+    ids = list(AllChem.EmbedMultipleConfs(h, numConfs=count, params=p))
+    if not ids:
+        raise DomainError("embedding_failed", "No conformers generated")
+    rows = []
+    for cid in ids:
+        code, energy = None, None
+        if force_field != "none":
+            if force_field == "UFF":
+                ff = AllChem.UFFGetMoleculeForceField(h, confId=cid)
+            else:
+                props = AllChem.MMFFGetMoleculeProperties(h, mmffVariant=force_field)
+                ff = AllChem.MMFFGetMoleculeForceField(h, props, confId=cid)
+            code = ff.Minimize(maxIts=max_iterations)
+            energy = float(ff.CalcEnergy())
+        coords = h.GetConformer(cid).GetPositions().tolist()
+        if not all(math.isfinite(x) for row in coords for x in row) or (energy is not None and not math.isfinite(energy)):
+            raise DomainError("nonfinite", "Invalid computed geometry")
+        cd = digest(canonical_json(coords).encode())
+        rows.append(dict(id=digest(canonical_json([revision, seed, int(cid), cd, force_field]).encode()),
+                         revision=revision, coordinates=coords, coordinate_digest=cd, unit="angstrom",
+                         force_field=force_field, energy=energy, energy_unit="kcal/mol" if energy is not None else None,
+                         convergence=code, status="unoptimized" if code is None else ("converged" if code==0 else "nonconverged")))
+    return dict(revision=revision, version=VERSION, method="ETKDGv3", seed=seed, root_seed=root_seed,
+                threads=1, attempts=100, prune_rmsd=0.1, requested=count, actual=len(rows),
+                hydrogen_policy="AddHs", max_iterations=max_iterations,
+                atom_map=[i if i < base_count else None for i in range(h.GetNumAtoms())],
+                elements=[a.GetSymbol() for a in h.GetAtoms()],
+                bonds=[[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in h.GetBonds()], conformers=rows)

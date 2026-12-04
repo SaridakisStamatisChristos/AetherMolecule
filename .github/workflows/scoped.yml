@@ -1,0 +1,29 @@
+name: Scoped foundation
+on:
+  pull_request:
+  push:
+    branches: [feature/a-f-foundation]
+permissions:
+  contents: read
+jobs:
+  chemistry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install .[test]
+      - run: python scripts/a0_smoke.py evidence/a0
+      - run: python -m pytest -q --junitxml=evidence/junit.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: foundation-${{ matrix.os }}-${{ matrix.python }}
+          path: evidence/
