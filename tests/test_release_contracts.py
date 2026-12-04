@@ -46,9 +46,9 @@ def test_migration_foreign_keys_and_mutated_graph(tmp_path):
         with p.transaction() as c:c.execute("INSERT INTO collection_memberships VALUES('default','not-a-record')")
     with p.transaction() as c:c.execute("UPDATE records SET current_revision=? WHERE id=?",(b["revision"],a["id"]))
     with pytest.raises(DomainError,match="ownership"):p.verify()
+    graph=p.inspect(a["id"],a["revision"])["graph"];graph["smiles"]="CC"
     with p.transaction() as c:
         c.execute("UPDATE records SET current_revision=? WHERE id=?",(a["revision"],a["id"]))
-        graph=p.inspect(a["id"])["graph"];graph["smiles"]="CC"
         c.execute("UPDATE revisions SET graph_json=? WHERE id=?",(json.dumps(graph),a["revision"]))
     with pytest.raises(DomainError,match="Representation key"):p.verify()
 
