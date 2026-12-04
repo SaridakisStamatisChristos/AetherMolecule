@@ -93,8 +93,16 @@ class Jobs:
 class LabServer(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=True
-    def __init__(self,project,port):
+    def __init__(self,project,port,additional=None):
         self.project=project;self.runner=Runner(project);self.jobs=Jobs();self.csrf=secrets.token_urlsafe(32)
+        # Registry is operator-supplied at launch, never writable through HTTP.
+        self.projects={"default":(project,self.runner)}
+        for name,other in (additional or {}).items():
+            if name=="default" or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}",name):
+                raise DomainError("project","Invalid or duplicate project alias")
+            if any(other.root==p.root for p,_ in self.projects.values()):
+                raise DomainError("project","Project already registered")
+            self.projects[name]=(other,Runner(other))
         self.slots=threading.BoundedSemaphore(8)
         super().__init__(("127.0.0.1",port),Handler)
         self.origin=f"http://127.0.0.1:{self.server_port}"
@@ -167,11 +175,13 @@ class Handler(BaseHTTPRequestHandler):
         q=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=24)
         if any(len(v)!=1 for v in q.values()):raise DomainError("request","Duplicate query parameters")
         query={k:v[0] for k,v in q.items()}
-        p=self.server.project;r=self.server.runner;j=self.server.jobs
+        project_name=query.pop("project","default")
+        if project_name not in self.server.projects:raise DomainError("project","Unknown project alias")
+        p,r=self.server.projects[project_name];j=self.server.jobs
         if not mutation:
             if path==["health"]:return self.send_json({"status":"ok","schema_version":3,"local_only":True})
             if path==["session"]:return self.send_json({"csrf":self.server.csrf})
-            if path==["project"]:return self.send_json({"collections":p.collections(),"schema_version":3})
+            if path==["project"]:return self.send_json({"collections":p.collections(),"schema_version":3,"project":project_name,"projects":list(self.server.projects)})
             if path==["themes"]:return self.send_json(THEMES)
             if path==["records"]:
                 return self.send_json(p.page(collection=query.get("collection","default"),q=query.get("q",""),tag=query.get("tag",""),
@@ -205,12 +215,16 @@ class Handler(BaseHTTPRequestHandler):
             fields(obj,[]);return self.send_json(j.cancel(id_value(path[1])))
         if path==["collections"]:
             fields(obj,["name"]);return self.send_json(p.create_collection(obj["name"]),201)
-        if path==["import"]:
-            fields(obj,["data","format","name","collection"],["column"])
+        if path in (["import"],["import-preview"]):
+            fields(obj,["data","format","name","collection"],["column","sha256"])
             if not isinstance(obj["data"],str) or len(obj["data"])>((MAX_INPUT+2)//3)*4:
                 raise DomainError("limit","Encoded import too large")
             try:data=base64.b64decode(obj["data"],validate=True)
             except (ValueError,TypeError) as exc:raise DomainError("encoding","Invalid base64 import") from exc
+            from .domain import digest
+            if "sha256" in obj and obj["sha256"]!=digest(data):raise DomainError("input_changed","Preview input digest does not match")
+            if path==["import-preview"]:
+                return self.send_json(j.submit(lambda:p.preview_import(data,obj["format"],obj.get("column","smiles"))),202)
             return self.send_json(j.submit(lambda:p.import_bytes(data,obj["format"],obj["name"],obj.get("column","smiles"),obj["collection"])),202)
         if len(path)==3 and path[0]=="records":
             rid=id_value(path[1]);action=path[2]
@@ -303,9 +317,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):self.dispatch(False)
     def do_POST(self):self.dispatch(True)
 
-def serve(project,port=8765):
+def serve(project,port=8765,additional=None):
     if type(port)!=int or not 1<=port<=65535:raise DomainError("port","Invalid port")
-    with LabServer(project,port) as server:
+    with LabServer(project,port,additional) as server:
         print("AetherMolecule: "+server.origin,flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass

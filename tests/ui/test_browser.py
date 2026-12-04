@@ -13,10 +13,12 @@ from aethermolecule.store import Project
 
 def test_local_browser(tmp_path):
     p=Project(tmp_path/"local lab α",create=True)
+    other=Project(tmp_path/"second project",create=True)
+    other.import_bytes(b"CC second-only","smiles")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     url=f"http://127.0.0.1:{port}"
-    process=subprocess.Popen([sys.executable,"-m","aethermolecule.cli","serve",str(p.root),"--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    process=subprocess.Popen([sys.executable,"-m","aethermolecule.cli","serve",str(p.root),"--port",str(port),"--add-project","second="+str(other.root)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     try:
         for i in range(100):
             try:
@@ -40,6 +42,9 @@ def test_local_browser(tmp_path):
             page.route("**/*",route)
             page.goto(url);expect(page.locator("#globalStatus")).to_have_text("Connected to loopback laboratory")
             page.locator("#file").set_input_files({"name":"mixed.csv","mimeType":"text/csv","buffer":b"smiles,name\nCCO,Ethanol\nO,Water\ninvalid,Bad\n"})
+            page.get_by_role("button",name="Preview validation").click()
+            expect(page.locator("#importPreview")).to_contain_text("2 valid, 1 invalid in 3 of 3 records",timeout=60000)
+            assert p.list()==[]
             page.get_by_role("button",name="Import into collection").click()
             expect(page.locator("#importStatus")).to_have_text("Imported 2 valid, 1 invalid",timeout=60000)
             page.get_by_role("button",name="Ethanol",exact=True).click()
@@ -144,6 +149,13 @@ def test_local_browser(tmp_path):
             page.get_by_role("button",name="Resume",exact=True).click()
             expect(page.locator("#runStatus")).to_contain_text("SUCCEEDED · 24 succeeded / 0 failed / 0 pending",timeout=120000)
             page.screenshot(path=str(evidence/"cancel-resume.png"),full_page=True)
+            page.locator("#projectPicker").select_option("second")
+            expect(page.get_by_role("button",name="second-only",exact=True)).to_be_visible(timeout=30000)
+            expect(page.locator("#recordCount")).to_have_text("1 records")
+            page.get_by_role("button",name="second-only",exact=True).click()
+            expect(page.locator("#formula")).to_have_text("C2H6")
+            page.locator("#projectPicker").select_option("default")
+            expect(page.get_by_role("button",name="Ethanol",exact=True)).to_be_visible(timeout=30000)
             assert not external
             browser.close()
         assert p.verify()["ok"]

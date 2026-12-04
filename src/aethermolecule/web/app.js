@@ -1,14 +1,16 @@
 "use strict";
 const $=id=>document.getElementById(id);
+let projectAlias=new URLSearchParams(location.search).get("project")||"default";
 let csrf="", collection="default",offset=0,total=0,current=null,selectionEpoch=0,highlight=[],pendingEdit=null,pinned=null,conformer=null,sceneIndex=0,runId=null,runPoll=0,themes={},yaw=0,pitch=.25,zoom=1,drag=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function message(id,text,error=false){const e=$(id);e.textContent=text;e.classList.toggle("error",error);}
 function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);return e;}
 function option(value,text){const e=node("option",text);e.value=value;return e;}
 function errorMessage(e){return e && e.message?e.message:"Operation failed";}
+function projectPath(path){return path+(path.includes("?")?"&":"?")+"project="+encodeURIComponent(projectAlias);}
 async function api(path,body){
   const init=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-AMOL-CSRF":csrf},body:JSON.stringify(body)};
-  const res=await fetch("/api/v1/"+path,init);const data=await res.json();
+  const res=await fetch("/api/v1/"+projectPath(path),init);const data=await res.json();
   if(!res.ok)throw Error(data.message||"Request failed");return data;
 }
 async function job(path,body){
@@ -25,10 +27,10 @@ async function job(path,body){
 function listen(id,event,fn){$(id).addEventListener(event,async e=>{try{await fn(e);}catch(err){message("globalStatus",errorMessage(err),true);}});}
 function pathRecord(id,rev,extra=""){return "records/"+id+(extra?"/"+extra:"")+"?revision="+encodeURIComponent(rev);}
 function depictionUrl(rec,labels=true,highlights=[]){
-  return "/api/v1/"+pathRecord(rec.id,rec.revision,"depiction")+"&theme="+$("theme").value+"&labels="+(labels?"1":"0")+"&highlights="+highlights.join(",");
+  return "/api/v1/"+projectPath(pathRecord(rec.id,rec.revision,"depiction"))+"&theme="+$("theme").value+"&labels="+(labels?"1":"0")+"&highlights="+highlights.join(",");
 }
 async function collections(){
-  const data=await api("project");const nav=$("collections");nav.replaceChildren();
+  const data=await api("project");$("projectPicker").replaceChildren(...data.projects.map(n=>option(n,n)));$("projectPicker").value=data.project;const nav=$("collections");nav.replaceChildren();
   for(const c of data.collections){
     const b=node("button",c.name+" · "+c.count);b.type="button";b.setAttribute("aria-current",String(c.id===collection));
     b.addEventListener("click",async()=>{collection=c.id;offset=0;searchEpoch++;searchCursor=null;$("nextSearch").disabled=true;$("searchResults").replaceChildren();message("searchStatus","");$("collectionTitle").textContent=c.name;await collections();await records();});
@@ -117,7 +119,7 @@ function displayConformer(data){
   $("viewerPanel").hidden=false;$("use3d").checked=true;drawViewer();
 }
 function link(target,ref,label){
-  const a=node("a",label||ref.format+" · "+ref.sha.slice(0,10));a.href="/api/v1/artifacts/"+ref.id;a.download="";$(target).prepend(a);
+  const a=node("a",label||ref.format+" · "+ref.sha.slice(0,10));a.href="/api/v1/"+projectPath("artifacts/"+ref.id);a.download="";$(target).prepend(a);
 }
 async function listRuns(){
   const runs=await api("runs");$("runPicker").replaceChildren(option("","Select run"),...runs.map(r=>option(r.id,r.id.slice(0,8)+" · "+r.state)));if(runId)$("runPicker").value=runId;
@@ -141,15 +143,38 @@ async function pollRun(id,jobId=null){
 async function start(){
   csrf=(await api("session")).csrf;themes=await api("themes");await collections();await records();await listRuns();message("globalStatus","Connected to loopback laboratory");
 }
+listen("projectPicker","change",()=>{const url=new URL(location.href);url.searchParams.set("project",$("projectPicker").value);location.assign(url);});
 listen("theme","change",()=>{document.documentElement.dataset.theme=$("theme").value;if(current?.graph)$("depiction").src=depictionUrl(current,$("atomLabels").checked,highlight);drawViewer();});
 listen("atomLabels","change",()=>{if(current?.graph)$("depiction").src=depictionUrl(current,$("atomLabels").checked,highlight);drawViewer();});
 listen("newCollection","submit",async e=>{e.preventDefault();const x=await api("collections",{name:$("collectionName").value});collection=x.id;offset=0;$("collectionName").value="";await collections();await records();});
-listen("importForm","submit",async e=>{e.preventDefault();const f=$("file").files[0];if(!f)return;if(f.size>64*1024*1024)throw Error("File exceeds 64 MiB");let format=$("format").value;
+let preview=null,importEpoch=0;
+async function inputPayload(){
+  const f=$("file").files[0];if(!f)throw Error("Choose an input file");
+  if(f.size>64*1024*1024)throw Error("File exceeds 64 MiB");
+  let format=$("format").value;
   if(format==="auto")format={csv:"csv",sdf:"sdf",mol:"mol",smi:"smiles",smiles:"smiles"}[f.name.split(".").pop().toLowerCase()];
-  if(!format)throw Error("Unknown file extension");message("importStatus","Importing and validating…");
-  try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(f);});
-    const result=await job("import",{data,format,name:f.name,collection,column:$("column").value});message("importStatus","Imported "+result.valid+" valid, "+result.invalid+" invalid");offset=0;await collections();await records();}
-  catch(err){message("importStatus",errorMessage(err),true);}
+  if(!format)throw Error("Unknown file extension");
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(f);});
+  return {data,format,name:f.name,collection,column:$("column").value};
+}
+function invalidatePreview(){importEpoch++;preview=null;$("importPreview").replaceChildren();}
+listen("importForm","input",invalidatePreview);
+listen("previewImport","click",async()=>{
+  const epoch=++importEpoch;preview=null;message("importStatus","Validating preview…");
+  const payload=await inputPayload();const result=await job("import-preview",payload);
+  if(epoch!==importEpoch)return;
+  preview={payload,digest:result.sha256};
+  const out=$("importPreview");out.replaceChildren(node("p",result.sample_valid+" valid, "+result.sample_invalid+" invalid in "+result.sampled+" of "+result.total+" records; no changes saved."));
+  for(const item of result.items)out.append(node("p","#"+item.ordinal+" "+item.label+" · "+(item.error?item.error.message:item.smiles)));
+  message("importStatus","Preview ready; choose Import to commit.");
+});
+listen("importForm","submit",async e=>{
+  e.preventDefault();message("importStatus","Importing and validating…");
+  try{
+    const payload=await inputPayload();
+    if(preview&&preview.payload.data===payload.data&&preview.payload.format===payload.format&&preview.payload.column===payload.column)payload.sha256=preview.digest;
+    const result=await job("import",payload);invalidatePreview();message("importStatus","Imported "+result.valid+" valid, "+result.invalid+" invalid");offset=0;await collections();await records();
+  }catch(err){message("importStatus",errorMessage(err),true);}
 });
 listen("filters","submit",async e=>{e.preventDefault();offset=0;await records();});
 listen("prev","click",async()=>{offset=Math.max(0,offset-50);await records();});

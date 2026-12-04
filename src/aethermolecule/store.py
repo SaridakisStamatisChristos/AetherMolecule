@@ -110,6 +110,30 @@ class Project:
             raise DomainError("corrupt_blob","Blob digest mismatch")
         return sha
 
+    def preview_import(self,data,fmt,column="smiles",limit=20):
+        """Read-only whole-file syntax check and bounded sample of chemistry validation."""
+        if not isinstance(data,bytes) or not data or len(data)>MAX_INPUT:
+            raise DomainError("limit","Import must contain 1 byte to 64 MiB")
+        if type(limit)!=int or not 1<=limit<=64:
+            raise DomainError("limit","Preview limit must be 1–64")
+        sample=[];total=0
+        for row in read_records(data,fmt,column):
+            total+=1
+            if total>MAX_RECORDS:raise DomainError("limit","Too many records")
+            if len(sample)<limit:sample.append(row)
+        if not total:raise DomainError("empty","No import records")
+        output=batch_chemistry("identity",[{"text":r[1],"fmt":r[3]} for r in sample],timeout=15)
+        items=[]
+        for i,((label,original,meta,_),result) in enumerate(zip(sample,output),1):
+            if meta.get("malformed") or meta.get("unterminated"):
+                result={"ok":False,"code":"malformed_record","message":"Malformed or unterminated source record"}
+            items.append({"ordinal":i,"label":label,"source_span":{"byte_start":meta["byte_start"],"byte_end":meta["byte_end"]},
+                          "smiles":result["result"]["smiles"] if result["ok"] else None,
+                          "error":None if result["ok"] else {"code":result["code"],"message":result["message"]}})
+        valid=sum(x["error"] is None for x in items)
+        return {"sha256":digest(data),"total":total,"sampled":len(items),"sample_valid":valid,
+                "sample_invalid":len(items)-valid,"complete":len(items)==total,"items":items}
+
     def import_bytes(self,data,fmt,name="input",column="smiles",collection="default"):
         if not isinstance(data,bytes) or len(data)>MAX_INPUT:
             raise DomainError("limit","Import exceeds 64 MiB")

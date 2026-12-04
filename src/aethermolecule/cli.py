@@ -38,6 +38,7 @@ def main(argv=None):
             q.add_argument("record");q.add_argument("--fragment",type=int,required=True);q.add_argument("--commit",action="store_true")
     server=sub.add_parser("serve")
     server.add_argument("project");server.add_argument("--port",type=int,default=8765)
+    server.add_argument("--add-project",action="append",default=[],metavar="ALIAS=PATH",help="Allow another existing local project in the browser")
     render=sub.add_parser("render")
     render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4","frames"],default="svg")
     render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
@@ -73,7 +74,12 @@ def main(argv=None):
             db=Project(a.project,create=c=="init")
             if c=="serve":
                 from .api import serve
-                serve(db,a.port);return 0
+                additional={}
+                for item in a.add_project:
+                    alias,sep,path=item.partition("=")
+                    if not sep or not path or alias in additional:raise DomainError("project","Use unique ALIAS=PATH")
+                    additional[alias]=Project(path)
+                serve(db,a.port,additional);return 0
             if c=="init": result={"initialized":True}
             elif c=="verify": result=db.verify()
             elif c=="list":result=db.list(limit=a.limit,offset=a.offset)
