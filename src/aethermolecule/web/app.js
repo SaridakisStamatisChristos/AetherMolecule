@@ -55,14 +55,14 @@ function resetViewer(){
   conformer=null;sceneIndex=0;yaw=0;pitch=.25;zoom=1;$("viewerPanel").hidden=true;$("viewer").replaceChildren();$("alignmentView").replaceChildren();message("alignmentStatus","");$("use3d").checked=false;message("conformerStatus","");message("measurement","");
 }
 async function selectRecord(id,matched=[]){
-  const epoch=++selectionEpoch;pendingEdit=null;$("commitEdit").disabled=true;
+  const epoch=++selectionEpoch;pendingEdit=null;parentPreview=null;$("commitParent").disabled=true;message("parentStatus","");$("parentPanel").hidden=true;$("commitEdit").disabled=true;
   message("recordStatus","Loading revision…");current=null;$("recordDetail").hidden=true;resetViewer();highlight=matched;
   try{
     const rec=await api("records/"+id);if(epoch!==selectionEpoch)return;current=rec;
     $("recordTitle").textContent=rec.name||"Molecule";$("recordDetail").hidden=!rec.graph;
     message("recordStatus",rec.error?rec.error.message:"Revision "+rec.revision.slice(0,8),!!rec.error);
     if(!rec.graph){await records();return;}
-    $("smiles").textContent=rec.graph.smiles;$("formula").textContent="Calculating…";$("descriptors").replaceChildren();
+    $("parentPanel").hidden=rec.graph.fragments<2;$("parentFragment").max=String(rec.graph.fragments-1);$("parentFragment").value="0";$("smiles").textContent=rec.graph.smiles;$("formula").textContent="Calculating…";$("descriptors").replaceChildren();
     $("depiction").src=depictionUrl(rec,$("atomLabels").checked,highlight);
     $("provenance").textContent=JSON.stringify({record:rec.id,revision:rec.revision,graph_key:rec.graph.graph_key,policy:rec.graph.policy,rdkit:rec.graph.rdkit,source_sha:rec.source_sha,source:rec.source,tags:rec.tags},null,2);
     const hist=rec.history;const parent=hist.find(x=>x.id===rec.revision)?.parent;
@@ -185,6 +185,22 @@ listen("editorForm","submit",async e=>{e.preventDefault();if(!current?.graph)ret
   try{const x=await api("records/"+id+"/edit-preview",{revision,operations:ops});if(epoch!==selectionEpoch||current?.id!==id||current.revision!==revision)return;pendingEdit={id,revision,operations:ops};$("commitEdit").disabled=false;message("editStatus","Preview: "+x.graph.smiles+" · "+x.warnings.join(" "));}catch(err){message("editStatus",errorMessage(err),true);}
 });
 listen("commitEdit","click",async()=>{const p=pendingEdit;if(!p)return;$("commitEdit").disabled=true;try{await api("records/"+p.id+"/edit",{revision:p.revision,operations:p.operations});message("editStatus","Revision committed");await selectRecord(p.id);}catch(e){message("editStatus",errorMessage(e),true);}});
+let parentPreview=null;
+listen("parentFragment","input",()=>{parentPreview=null;$("commitParent").disabled=true;});
+listen("previewParent","click",async()=>{
+  if(!current?.graph)return;
+  const id=current.id,revision=current.revision,epoch=selectionEpoch,fragment=Number($("parentFragment").value);
+  parentPreview=null;$("commitParent").disabled=true;
+  const r=await api("records/"+id+"/parent-view",{revision,fragment});
+  if(epoch!==selectionEpoch)return;
+  parentPreview={id,revision,fragment};$("commitParent").disabled=false;
+  message("parentStatus","Preview: "+r.graph.smiles+" | fragment "+fragment+" of "+r.transformation.fragments.length+" | no neutralization");
+});
+listen("commitParent","click",async()=>{
+  const saved=parentPreview;if(!saved)return;
+  await api("records/"+saved.id+"/parent-view",{revision:saved.revision,fragment:saved.fragment,commit:true});
+  await selectRecord(saved.id);
+});
 async function checkout(target){if(!current||!target)return;const id=current.id;await api("records/"+id+"/checkout",{revision:current.revision,target});await selectRecord(id);}
 listen("undo","click",()=>checkout(current?.history.find(x=>x.id===current.revision)?.parent));
 listen("redo","click",()=>checkout(current?.history.find(x=>x.parent===current.revision)?.id));

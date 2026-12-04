@@ -1,0 +1,15 @@
+{
+  "records": 5,
+  "counts": {
+    "PENDING": 0,
+    "SUCCEEDED": 5,
+    "FAILED": 0
+  },
+  "formulas": [
+    "H2O",
+    "C2H6O",
+    "C2H6O",
+    "C2H6",
+    "C2H4O2"
+  ]
+}

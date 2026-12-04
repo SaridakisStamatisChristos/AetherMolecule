@@ -14,7 +14,7 @@ from aethermolecule.store import Project
 def test_local_browser(tmp_path):
     p=Project(tmp_path/"local lab α",create=True)
     other=Project(tmp_path/"second project",create=True)
-    other.import_bytes(b"CC second-only","smiles")
+    other.import_bytes(b"CC second-only\n[Na+].[Cl-] salt\n","smiles")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     url=f"http://127.0.0.1:{port}"
@@ -151,9 +151,17 @@ def test_local_browser(tmp_path):
             page.screenshot(path=str(evidence/"cancel-resume.png"),full_page=True)
             page.locator("#projectPicker").select_option("second")
             expect(page.get_by_role("button",name="second-only",exact=True)).to_be_visible(timeout=30000)
-            expect(page.locator("#recordCount")).to_have_text("1 records")
+            expect(page.locator("#recordCount")).to_have_text("2 records")
             page.get_by_role("button",name="second-only",exact=True).click()
             expect(page.locator("#formula")).to_have_text("C2H6")
+            page.get_by_role("button",name="salt",exact=True).click()
+            expect(page.locator("#parentPanel")).to_be_visible()
+            page.get_by_role("button",name="Preview fragment").click()
+            expect(page.locator("#parentStatus")).to_contain_text("no neutralization")
+            page.get_by_role("button",name="Commit fragment view").click()
+            expect(page.locator("#parentPanel")).to_be_hidden()
+            page.get_by_role("button",name="Undo",exact=True).click()
+            expect(page.locator("#parentPanel")).to_be_visible()
             page.locator("#projectPicker").select_option("default")
             expect(page.get_by_role("button",name="Ethanol",exact=True)).to_be_visible(timeout=30000)
             assert not external
