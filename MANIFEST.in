@@ -3,3 +3,7 @@ recursive-include docs *.md *.jsonl
 recursive-include scripts *.py *.sh *.ps1
 recursive-include examples *.csv *.json *.md
 recursive-include tests *.py
+
+include CHANGELOG.md
+recursive-include requirements *.in
+recursive-include examples *.svg *.png

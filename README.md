@@ -1,6 +1,6 @@
 # AetherMolecule
 **Local-first molecular informatics and scientific visualization laboratory.**  
-Development branch — initial A–F implementation in progress; not v1.0 or a verified release.
+Version 1.0.0rc1 — candidate under evidence-gated acceptance. Not a published release.
 
 ```mermaid
 flowchart TD
@@ -45,3 +45,18 @@ See [Master Handoff](docs/Master-Implementation-Handoff.md), [evidence status](d
 - Frame-only ZIP archives work without FFmpeg; rotation and label reveal are educational visualization, not dynamics. Browser render jobs expose progress and cancellation.
 
 The experiment environment now includes a computation pipeline version. Older snapshots lacking the version remain readable; exact replay/resume is intentionally refused rather than silently mixing algorithm versions. Existing conformer sets remain inspectable; new calculations use the new optimization-provenance cache key.
+
+## Workstation workflow
+
+1. Register existing projects at launch using `--add-project ALIAS=PATH`; switch using the browser selector.
+2. Preview input validation without mutation, then import. Filter, page, tag and inspect immutable revisions.
+3. Run descriptors, fingerprints, conformers and exact comparisons with one or two local workers.
+4. Export verified evidence archives, publication figures, frame ZIPs or optional FFmpeg videos. Comparison animations use independently scaled separate panels, never molecular dynamics.
+
+[Project workflow](docs/guide/project-workflow.md) · [Descriptor registry](docs/contracts/descriptor-registry.md) · [HTTP/CLI contracts](docs/contracts/http-and-cli.md)
+
+### Real generated examples
+
+[Actual rendered four-theme contact sheet and example artifacts](https://github.com/SaridakisStamatisChristos/AetherMolecule/actions/runs/47300465772/artifacts/15823916444) (CI ZIP, prior verified visual revision). [Real browser workflow and screenshots](https://github.com/SaridakisStamatisChristos/AetherMolecule/actions/runs/47301709860). Current candidate artifacts are attached to the exact-head CI run; the package includes source ZIP, wheel/sdist, platform runtime and dev hashes and notices. No public release or redistribution license is inferred.
+
+For offline installation use the generated wheelhouse: `bash scripts/install.sh /path/to/bundle` or `powershell -File scripts/install.ps1 -Bundle C:\path\to\bundle`. The installer creates a local virtual environment and never removes project data. Remove only the chosen environment directory to uninstall; keep your project directories and backups.

@@ -66,11 +66,13 @@ def main():
     dev=out/"development";dev.mkdir();dev_wheels=dev/"wheelhouse";dev_wheels.mkdir()
     run(sys.executable,"-m","pip","download","--only-binary=:all:","--dest",dev_wheels,"-r","requirements/dev.in")
     wheel_inventory(dev_wheels,dev)
+    commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+    run("git","archive","--format=zip","--prefix=AetherMolecule/","--output",out/"source.zip",commit)
     entries=[]
     for p in sorted(x for x in out.rglob('*') if x.is_file()):
         assert p.is_file() and not p.is_symlink()
         entries.append({"path":p.relative_to(out).as_posix(),"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()})
-    manifest={"platform":platform.platform(),"python":platform.python_version(),"files":entries}
+    manifest={"schema_version":1,"commit":commit,"platform":platform.platform(),"python":platform.python_version(),"files":entries}
     (out/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     for item in entries:
         p=out/item["path"]
@@ -91,6 +93,17 @@ def main():
     run(cli,"init",lab,env=env)
     run(cli,"import",lab,Path("examples/intro/teaching.csv").resolve(),env=env)
     run(cli,"verify",lab,env=env)
-    (out/"install-result.json").write_text(json.dumps({"no_index":True,"require_hashes":True,"fresh_venv":True,"dev_hash_locked":True,"offline_rebuild":True,"doctor":True,"import":True,"verify":True,"network_namespace_denial":False},indent=2),encoding="utf-8")
+    operator=out.parent/"operator venv α"
+    if os.name=="nt":
+        run("pwsh","-File","scripts/install.ps1","-Bundle",out,"-EnvDir",operator,env=env)
+        opcli=operator/"Scripts/aethermolecule.exe"
+    else:
+        run("bash","scripts/install.sh",out,operator,env=env)
+        opcli=operator/"bin/aethermolecule"
+    op_lab=out.parent/"operator lab α"
+    run(opcli,"init",op_lab,env=env)
+    run(opcli,"import",op_lab,Path("examples/intro/teaching.csv").resolve(),env=env)
+    run(opcli,"verify",op_lab,env=env)
+    (out/"install-result.json").write_text(json.dumps({"no_index":True,"require_hashes":True,"fresh_venv":True,"dev_hash_locked":True,"offline_rebuild":True,"operator_installer":True,"doctor":True,"import":True,"verify":True,"network_namespace_denial":False},indent=2),encoding="utf-8")
 
 if __name__=="__main__":main()

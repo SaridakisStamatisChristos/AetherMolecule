@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aethermolecule"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "Local-first educational molecular informatics laboratory"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.11,<3.13"
 dependencies = ["rdkit==2025.9.4", "numpy==2.3.5", "Pillow==12.3.0"]
 
 [project.optional-dependencies]

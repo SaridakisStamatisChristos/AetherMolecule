@@ -1,2 +1,2 @@
 """Educational molecular informatics; no experimentally validated predictions."""
-__version__ = "0.1.0"
+__version__ = "1.0.0rc1"
