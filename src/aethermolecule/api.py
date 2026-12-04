@@ -248,11 +248,11 @@ class Handler(BaseHTTPRequestHandler):
                 if obj["force_field"] not in {"none","MMFF94","MMFF94s","UFF"}:raise DomainError("force_field","Unsupported force field")
                 return self.send_json(j.submit(lambda:p.conformer_set(rid,rev,seed,count,obj["force_field"],it)),202)
             if action=="render":
-                fields(obj,["revision","format","theme"],["set_id","index","width","height","labels","fps","seconds","timeline"])
+                fields(obj,["revision","format","theme"],["set_id","index","width","height","labels","fps","seconds","timeline","comparison"])
                 rev=id_value(obj["revision"]);sid=id_value(obj["set_id"]) if obj.get("set_id") else None
                 return self.send_json(j.submit(lambda cancel,progress:publish(p,rid,rev,obj["format"],obj["theme"],sid,
                     obj.get("index",0),obj.get("width",960),obj.get("height",540),obj.get("labels",True),
-                    obj.get("fps",12),obj.get("seconds",2),obj.get("timeline","rotation"),cancel,progress),cancellable=True),202)
+                    obj.get("fps",12),obj.get("seconds",2),obj.get("timeline","rotation"),cancel,progress,obj.get("comparison")),cancellable=True),202)
         if path==["measure"]:
             fields(obj,["revision","set_id","index","a","b"])
             scene=scene_from_set(p.get_conformer_set(id_value(obj["set_id"]),id_value(obj["revision"])),obj["index"])

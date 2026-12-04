@@ -43,3 +43,24 @@ def test_real_frame_timeline_and_progress(tmp_path):
     finally:
         if "proceed" in locals():proceed.set()
         jobs.close()
+
+def test_distinct_structure_comparison_frames(tmp_path):
+    p=Project(tmp_path/"lab",create=True)
+    records=p.import_bytes(b"CCO ethanol\nCC ethane\n","smiles")["records"]
+    a,b=records
+    ca=p.conformer_set(a["id"],a["revision"],count=1)
+    cb=p.conformer_set(b["id"],b["revision"],count=1)
+    comparison={"revision":b["revision"],"set_id":cb["set_id"],"index":0}
+    ref=publish(p,a["id"],a["revision"],"frames",set_id=ca["set_id"],width=640,height=360,fps=4,seconds=1,timeline="comparison",comparison=comparison)
+    with zipfile.ZipFile(io.BytesIO(p.artifact(ref["id"])[1])) as z:
+        manifest=json.loads(z.read("manifest.json"))
+        assert manifest["timeline"]=="comparison" and len(manifest["frames"])==4
+        assert manifest["scene"]["primary"]["revision"]==a["revision"]
+        assert manifest["scene"]["secondary"]["revision"]==b["revision"]
+        assert len({f["sha256"] for f in manifest["frames"]})>1
+        from PIL import Image
+        im=Image.open(io.BytesIO(z.read("frame-0000.png")))
+        assert im.size==(640,360)
+        assert len(im.crop((0,30,310,300)).getcolors(100000))>10
+        assert len(im.crop((330,30,640,300)).getcolors(100000))>10
+    assert p.verify()["ok"]

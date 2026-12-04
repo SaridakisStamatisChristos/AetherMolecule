@@ -206,6 +206,10 @@ listen("render","click",async()=>{
   if(!current?.graph||activeRender)return;
   const id=current.id,b={revision:current.revision,format:$("graphicFormat").value,theme:$("theme").value,width:960,height:540,labels:$("atomLabels").checked,timeline:$("renderTimeline").value};
   if($("use3d").checked){if(!conformer)throw Error("Generate conformers first");b.set_id=conformer.set_id;b.index=sceneIndex;}
+  if(b.timeline==="comparison"){
+    if(!pinnedConformer||!b.set_id)throw Error("Pin a conformer and select a current conformer");
+    b.comparison={revision:pinnedConformer.revision,set_id:pinnedConformer.set,index:pinnedConformer.index};
+  }
   $("render").disabled=true;
   try{
     const j=await api("records/"+id+"/render",b);activeRender=j.job_id;$("cancelRender").disabled=false;

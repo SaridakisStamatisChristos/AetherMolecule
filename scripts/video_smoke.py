@@ -24,4 +24,15 @@ def main():
         im=Image.open(out/"first-frame.png").convert("RGB")
         assert len(set(im.getdata()))>10, "Blank rendered frame"
         (out/"probe.json").write_text(json.dumps({"timeline":timeline,"probe":probe},indent=2))
+        b=p.import_bytes(b"CC ethane","smiles")["records"][0]
+        other=scene_from_set(p.conformer_set(b["id"],b["revision"],count=1))
+        data,timeline=video({"primary":scene,"secondary":other},width=640,height=360,fps=12,seconds=2,timeline="comparison")
+        film=out/"comparison.mp4";film.write_bytes(data)
+        probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-select_streams","v:0","-show_entries","stream=width,height,r_frame_rate,nb_read_frames","-of","json",str(film)]))
+        assert int(probe["streams"][0]["nb_read_frames"])==24
+        subprocess.run(["ffmpeg","-v","error","-i",str(film),"-frames:v","1","-y",str(out/"comparison-first-frame.png")],check=True)
+        im=Image.open(out/"comparison-first-frame.png").convert("RGB")
+        assert len(im.crop((0,30,310,300)).getcolors(100000))>10
+        assert len(im.crop((330,30,640,300)).getcolors(100000))>10
+        (out/"comparison-probe.json").write_text(json.dumps({"timeline":timeline,"probe":probe},indent=2))
 if __name__=="__main__":main()

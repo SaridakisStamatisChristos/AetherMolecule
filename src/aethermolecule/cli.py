@@ -43,7 +43,8 @@ def main(argv=None):
     render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4","frames"],default="svg")
     render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
     render.add_argument("--output");render.add_argument("--width",type=int,default=960);render.add_argument("--height",type=int,default=540)
-    render.add_argument("--fps",type=int,default=12);render.add_argument("--seconds",type=int,default=2);render.add_argument("--timeline",choices=["rotation","label_reveal"],default="rotation")
+    render.add_argument("--fps",type=int,default=12);render.add_argument("--seconds",type=int,default=2);render.add_argument("--timeline",choices=["rotation","label_reveal","comparison"],default="rotation")
+    render.add_argument("--compare-revision");render.add_argument("--compare-set");render.add_argument("--compare-index",type=int,default=0)
     for name in ("run","resume","cancel","status","export","replay"):
         q=sub.add_parser(name);q.add_argument("project")
         q.add_argument("manifest" if name=="run" else "run")
@@ -112,7 +113,8 @@ def main(argv=None):
                 result=db.conformer_set(a.record,r["revision"],a.seed,a.count,a.force_field)
             elif c=="render":
                 r=db.inspect(a.record)
-                result=publish(db,a.record,r["revision"],a.format,a.theme,a.set_id,a.index,a.width,a.height,fps=a.fps,seconds=a.seconds,timeline=a.timeline)
+                comparison={"revision":a.compare_revision,"set_id":a.compare_set,"index":a.compare_index} if a.compare_set else None
+                result=publish(db,a.record,r["revision"],a.format,a.theme,a.set_id,a.index,a.width,a.height,fps=a.fps,seconds=a.seconds,timeline=a.timeline,comparison=comparison)
                 if a.output:
                     _,data=db.artifact(result["id"])
                     with open(a.output,"xb") as f:f.write(data)
