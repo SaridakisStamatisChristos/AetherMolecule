@@ -1,0 +1,42 @@
+{
+  "commit": "3216fdbc728f1bdddf91cf2af4ace580c4aa3ee6",
+  "run": 47303645234,
+  "workload": "8 unique molecular structures repeated",
+  "units": {
+    "import": "s",
+    "fingerprint": "s",
+    "desc": "s (descriptor and cached fingerprint)",
+    "page": "ms (max warm HTTP)",
+    "search": "s (warm exact top 20)"
+  },
+  "rows": [
+    {
+      "n": 100,
+      "import": 0.489176336,
+      "fingerprint": 0.502019183,
+      "desc": 0.53199593,
+      "page": 3.082014,
+      "search": 0.008722922
+    },
+    {
+      "n": 1000,
+      "import": 3.908437318,
+      "fingerprint": 4.071999945,
+      "desc": 4.400834422,
+      "page": 8.212056,
+      "search": 0.078931409
+    },
+    {
+      "n": 10000,
+      "import": 39.18360211,
+      "fingerprint": 40.972535674,
+      "desc": 44.531790489,
+      "page": 162.9266,
+      "search": 1.306719887
+    }
+  ],
+  "browser_1000_max_ms": {
+    "windows": 124.078,
+    "ubuntu": 112.233
+  }
+}
