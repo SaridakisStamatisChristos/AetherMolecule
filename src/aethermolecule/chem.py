@@ -192,7 +192,13 @@ def edit_graph(smiles: str, operations: list[dict]) -> dict:
                 a=m.GetAtomWithIdx(old);b=result["atoms"][new]
                 if (a.GetSymbol(),a.GetIsotope(),a.GetFormalCharge(),a.GetAtomMapNum())!=(b["element"],b["isotope"],b["charge"],b["atom_map"]):break
                 mapped.append(a.GetIntProp("_amolOriginalIndex") if a.HasProp("_amolOriginalIndex") else None)
-            if len(mapped)==len(order):mapping=mapped
+            if len(mapped)==len(order):
+                # Validate full edited connectivity in output order, not merely element labels.
+                inverse={old:new for new,old in enumerate(order)}
+                observed={(*sorted((inverse[b.GetBeginAtomIdx()],inverse[b.GetEndAtomIdx()])),str(b.GetBondType()),b.GetIsAromatic()) for b in m.GetBonds()}
+                expected={(*sorted((b["a"],b["b"])),b["type"],b["aromatic"]) for b in result["bonds"]}
+                if observed==expected and result["smiles"]==s:
+                    mapping=mapped
     except (KeyError,ValueError,RuntimeError):pass
     warnings=["Atom indices are revision-scoped; previous conformers are not transferred."]
     if any(a.GetChiralTag()!=Chem.ChiralType.CHI_UNSPECIFIED for a in source.GetAtoms()) or any(b.GetStereo()!=Chem.BondStereo.STEREONONE for b in source.GetBonds()):

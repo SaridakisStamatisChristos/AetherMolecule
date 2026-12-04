@@ -232,26 +232,15 @@ class Handler(BaseHTTPRequestHandler):
                 v=x["value"];w=y["value"];delta.append({"name":x["name"],"unit":x["unit"],"a":v,"b":w,"difference":w-v if isinstance(v,(int,float)) and isinstance(w,(int,float)) else None})
             return self.send_json({"similarity":i/u if u else 1,"intersection":i,"union":u,"graph_equal":left["graph"]["graph_key"]==right["graph"]["graph_key"],"descriptors":delta})
         if path==["substructure"]:
-            fields(obj,["query","collection"],["limit","chiral"])
-            limit=integer(obj.get("limit",100),1,1000);chiral=obj.get("chiral",True)
-            if type(chiral)!=bool:raise DomainError("request","Chirality setting must be boolean")
-            def search():
-                chemistry("validate_query",query=obj["query"]);page=p.page(collection=obj["collection"],limit=limit)
-                matches=[]
-                for x in page["items"]:
-                    if not x["current_revision"]:continue
-                    rec=p.inspect(x["id"],x["current_revision"])
-                    try:result=chemistry("substructure",smiles=rec["graph"]["smiles"],query=obj["query"],chiral=chiral)
-                    except DomainError as exc:result={"error":exc.code}
-                    matches.append({"record":x["id"],"revision":rec["revision"],**result})
-                return {"items":matches,"complete":page["total"]<=limit,"searched":len(matches),"total":page["total"]}
-            return self.send_json(j.submit(search),202)
+            fields(obj,["query","collection"],["limit","offset","chiral","max_matches"])
+            return self.send_json(j.submit(lambda:p.substructure_page(obj["query"],obj["collection"],obj.get("limit",100),
+                obj.get("offset",0),obj.get("chiral",True),obj.get("max_matches",100))),202)
         if path==["analyze"]:
             fields(obj,["collection"],["cutoff","max_rows"])
             return self.send_json(j.submit(lambda:p.analyze(obj["collection"],obj.get("cutoff","1/2"),obj.get("max_rows",200))),202)
         if path==["similarity"]:
-            fields(obj,["record","collection"],["top","threshold"])
-            return self.send_json(j.submit(lambda:p.similarity(id_value(obj["record"]),obj.get("top",20),obj.get("threshold","0"),obj["collection"])),202)
+            fields(obj,["record","collection"],["top","threshold","offset"])
+            return self.send_json(j.submit(lambda:p.similarity(id_value(obj["record"]),obj.get("top",20),obj.get("threshold","0"),obj["collection"],obj.get("offset",0))),202)
         if path==["runs"]:
             status=r.create(obj);rid=status["id"]
             try:job=j.submit(lambda:r.execute(rid))

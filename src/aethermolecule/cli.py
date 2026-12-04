@@ -25,9 +25,9 @@ def main(argv=None):
         if name=="list":
             q.add_argument("--limit",type=int,default=100);q.add_argument("--offset",type=int,default=0)
         if name=="similar":
-            q.add_argument("--top",type=int,default=20);q.add_argument("--threshold",default="0")
+            q.add_argument("--top",type=int,default=20);q.add_argument("--threshold",default="0");q.add_argument("--offset",type=int,default=0);q.add_argument("--collection",default="default")
         if name=="search":
-            q.add_argument("--smarts",required=True);q.add_argument("--limit",type=int,default=100)
+            q.add_argument("--smarts",required=True);q.add_argument("--limit",type=int,default=100);q.add_argument("--offset",type=int,default=0);q.add_argument("--collection",default="default");q.add_argument("--ignore-chirality",action="store_true");q.add_argument("--max-matches",type=int,default=100)
         if name=="conformers":
             q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
         if name=="backup":q.add_argument("destination")
@@ -71,7 +71,7 @@ def main(argv=None):
                 result=db.import_file(a.file,a.format,a.column);code=4 if result["invalid"] else 0
             elif c=="inspect":result=db.inspect(a.record)
             elif c in ("descriptors","fingerprint"):result=db.cached(a.record,c)
-            elif c=="similar":result=db.similarity(a.record,a.top,a.threshold)
+            elif c=="similar":result=db.similarity(a.record,a.top,a.threshold,a.collection,a.offset)
             elif c=="backup":result=db.backup(a.destination)
             elif c=="restore":result=Project.restore(a.project,a.destination)
             elif c=="align":result=compare_conformers(db,a.revision,a.a_set,a.a_index,a.b_set,a.b_index,a.subset)
@@ -104,20 +104,12 @@ def main(argv=None):
                         with open(a.output,"xb") as f:f.write(data)
                 if result.get("state") in {"FAILED","CANCELLED"}:code=4
             elif c=="search":
-                chemistry("validate_query",query=a.smarts)
-                result=[]
-                for item in db.list(limit=a.limit):
-                    r=db.inspect(item["id"],item["current_revision"])
-                    if r["graph"]:
-                        try:
-                            m=chemistry("substructure",smiles=r["graph"]["smiles"],query=a.smarts)
-                            result.append({"record":r["id"],"revision":r["revision"],**m})
-                        except DomainError as exc:
-                            result.append({"record":r["id"],"revision":r["revision"],"error":exc.code});code=4
+                result=db.substructure_page(a.smarts,a.collection,a.limit,a.offset,not a.ignore_chirality,a.max_matches)
+                if any("error" in x for x in result["items"]):code=4
         print(canonical_json(result));return code
     except (DomainError,ValueError,OSError) as exc:
         print(canonical_json({"code":getattr(exc,"code","error"),"message":str(exc)}),file=sys.stderr)
-        return 2 if isinstance(exc,ValueError) else 3
+        return 5 if getattr(exc,"code","") in {"incompatible_environment","incompatible_fingerprint","resource_unsupported"} else (2 if isinstance(exc,ValueError) else 3)
 
 if __name__=="__main__":
     raise SystemExit(main())

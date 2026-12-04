@@ -232,7 +232,9 @@ class Project:
 
     def edit_operations(self,record,expected_revision,operations):
         preview=self.preview_edit(record,expected_revision,operations)
-        result=self.edit(record,expected_revision,preview["graph"]["smiles"])
+        result=self.edit(record,expected_revision,preview["graph"]["smiles"],edit_provenance={
+            "operations":operations,"mapping":preview["mapping"],"warnings":preview["warnings"],
+            "source_revision":expected_revision})
         return {**result,"edit_mapping":preview["mapping"],"warnings":preview["warnings"]}
 
     def conformer_set(self,record,revision=None,seed=1729,count=4,force_field="none",max_iterations=200):
@@ -289,12 +291,14 @@ class Project:
                 result["graph"]=json.loads(rev["graph_json"])
             return result
 
-    def edit(self,record,expected_revision,smiles):
+    def edit(self,record,expected_revision,smiles,edit_provenance=None):
         before=self.inspect(record,expected_revision)
         if not before["graph"]:raise DomainError("invalid_graph","No graph for editing")
         graph=chemistry("identity",text=smiles,policy=before["graph"]["policy"]); rid=new_id()
         if "normalization_history" in before["graph"]:
             graph["normalization_history"]=before["graph"]["normalization_history"]
+        if edit_provenance is not None:
+            graph["edit_provenance"]=edit_provenance
         with self.transaction() as c:
             r=c.execute("SELECT current_revision FROM records WHERE id=?",(record,)).fetchone()
             if r is None or r[0]!=expected_revision or expected_revision is None:
@@ -385,6 +389,31 @@ class Project:
         data,_=self.analytics_snapshot(collection)
         def fp(d):return Fingerprint(d["profile"],d["version"],d["hex_bits"])
         return exact_search(fp(q),[(x["record"],x["revision"],fp(x["fingerprint"])) for x in data],threshold,top,offset)
+
+    def substructure_page(self,query,collection="default",limit=100,offset=0,chiral=True,max_matches=100,timeout=10):
+        if type(chiral)!=bool or type(max_matches)!=int or not 1<=max_matches<=1000:
+            raise DomainError("request","Invalid chirality or match limit")
+        if type(timeout) not in (int,float) or not 0<timeout<=30:
+            raise DomainError("limit","Search item timeout must be within 30 seconds")
+        chemistry("validate_query",query=query,timeout=timeout)
+        page=self.page(collection=collection,limit=limit,offset=offset)
+        items=[]
+        for x in page["items"]:
+            rid=x["id"];rev=x["current_revision"]
+            if rev is None:
+                items.append({"record":rid,"revision":None,"error":"invalid_graph","complete":False})
+                continue
+            rec=self.inspect(rid,rev)
+            try:
+                assert_toolkit(rec["graph"])
+                result=chemistry("substructure",smiles=rec["graph"]["smiles"],query=query,chiral=chiral,max_matches=max_matches,timeout=timeout)
+            except DomainError as exc:
+                result={"error":exc.code,"complete":False}
+            items.append({"record":rid,"revision":rev,**result})
+        end=offset+len(items)
+        return {"items":items,"searched":sum("error" not in x for x in items),"total":page["total"],
+                "offset":offset,"limit":limit,"next_offset":end if end<page["total"] else None,
+                "complete":end>=page["total"] and all(x.get("complete",False) for x in items)}
 
     def analyze(self,collection="default",cutoff="1/2",max_rows=2000):
         if type(max_rows)!=int or not 1<=max_rows<=2000:raise DomainError("limit","Exact matrix cap is 2000")
