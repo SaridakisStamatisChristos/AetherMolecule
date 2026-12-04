@@ -11,6 +11,7 @@ dependencies = ["rdkit==2025.9.4", "numpy==2.3.5", "Pillow==12.3.0"]
 
 [project.optional-dependencies]
 test = ["pytest==8.4.2"]
+ui = ["playwright==1.57.0"]
 
 [project.scripts]
 aethermolecule = "aethermolecule.cli:main"
@@ -19,5 +20,9 @@ amol = "aethermolecule.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"aethermolecule.web" = ["*.html", "*.css", "*.js"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--ignore=tests/ui"

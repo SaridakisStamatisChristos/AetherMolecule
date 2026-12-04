@@ -31,6 +31,8 @@ def main(argv=None):
         if name=="conformers":
             q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
         if name=="backup":q.add_argument("destination")
+    server=sub.add_parser("serve")
+    server.add_argument("project");server.add_argument("--port",type=int,default=8765)
     render=sub.add_parser("render")
     render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4"],default="svg")
     render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
@@ -49,6 +51,9 @@ def main(argv=None):
                     "ffmpeg_available":shutil.which("ffmpeg") is not None,"smoke":chemistry("identity",text="CCO")["smiles"]}
         else:
             db=Project(a.project,create=c=="init")
+            if c=="serve":
+                from .api import serve
+                serve(db,a.port);return 0
             if c=="init": result={"initialized":True}
             elif c=="verify": result=db.verify()
             elif c=="list":result=db.list(limit=a.limit,offset=a.offset)

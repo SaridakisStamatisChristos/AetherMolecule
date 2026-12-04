@@ -1,0 +1,85 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+from playwright.sync_api import sync_playwright,expect
+from aethermolecule.store import Project
+
+def test_local_browser(tmp_path):
+    p=Project(tmp_path/"local lab α",create=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+    url=f"http://127.0.0.1:{port}"
+    process=subprocess.Popen([sys.executable,"-m","aethermolecule.cli","serve",str(p.root),"--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    try:
+        for i in range(100):
+            try:
+                with urllib.request.urlopen(url+"/api/v1/health",timeout=1) as r:
+                    assert json.load(r)["local_only"];break
+            except OSError:
+                time.sleep(.1)
+        else:raise AssertionError("Server did not start")
+        for headers in ({"Host":"attacker.example"},{"Origin":"https://attacker.example"}):
+            req=urllib.request.Request(url+"/api/v1/health",headers=headers)
+            try:urllib.request.urlopen(req,timeout=2);raise AssertionError("Unexpected host/origin accepted")
+            except urllib.error.HTTPError as e:assert e.code==403
+        evidence=Path(os.environ.get("AMOL_UI_EVIDENCE","evidence/ui"));evidence.mkdir(parents=True,exist_ok=True)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True,args=["--disable-webgl"])
+            page=browser.new_page(viewport={"width":1366,"height":768},accept_downloads=True)
+            external=[]
+            def route(r):
+                if r.request.url.startswith(url+"/"):r.continue_()
+                else:external.append(r.request.url);r.abort()
+            page.route("**/*",route)
+            page.goto(url);expect(page.locator("#globalStatus")).to_have_text("Connected to loopback laboratory")
+            page.locator("#file").set_input_files({"name":"mixed.csv","mimeType":"text/csv","buffer":b"smiles,name\nCCO,Ethanol\nO,Water\ninvalid,Bad\n"})
+            page.get_by_role("button",name="Import into collection").click()
+            expect(page.locator("#importStatus")).to_have_text("Imported 2 valid, 1 invalid",timeout=60000)
+            page.get_by_role("button",name="Ethanol",exact=True).click()
+            expect(page.locator("#formula")).to_have_text("C2H6O",timeout=30000)
+            page.locator("#editA").fill("2");page.locator("#editElement").select_option("N")
+            page.get_by_role("button",name="Preview edit").click()
+            expect(page.locator("#editStatus")).to_contain_text("Preview: CCN",timeout=30000)
+            page.get_by_role("button",name="Commit revision").click()
+            expect(page.locator("#formula")).to_have_text("C2H7N",timeout=30000)
+            page.get_by_role("button",name="Undo",exact=True).click()
+            expect(page.locator("#formula")).to_have_text("C2H6O",timeout=30000)
+            page.locator("#newTag").fill("teaching");page.get_by_role("button",name="Add",exact=True).click()
+            expect(page.locator("#provenance")).to_contain_text("teaching")
+            page.get_by_role("button",name="Generate conformers").click()
+            expect(page.locator("#viewerPanel")).to_be_visible(timeout=60000)
+            expect(page.locator("#viewer svg")).to_be_visible()
+            old=page.locator("#atom-0").get_attribute("cx")
+            page.get_by_role("button",name="Rotate",exact=True).click()
+            assert page.locator("#atom-0").get_attribute("cx")!=old
+            page.get_by_role("button",name="Measure distance").click()
+            expect(page.locator("#measurement")).to_contain_text("Å")
+            page.locator("#graphicFormat").select_option("png")
+            page.get_by_role("button",name="Render file").click()
+            expect(page.locator("#graphics a")).to_be_visible(timeout=60000)
+            with page.expect_download() as download:page.locator("#graphics a").click()
+            download.value.save_as(evidence/"conformer.png")
+            assert (evidence/"conformer.png").read_bytes().startswith(b"\x89PNG")
+            page.screenshot(path=str(evidence/"laboratory.png"),full_page=True)
+            page.get_by_role("button",name="Run selected collection").click()
+            expect(page.locator("#runStatus")).to_contain_text("FAILED · 2 succeeded / 1 failed / 0 pending",timeout=120000)
+            page.get_by_role("button",name="Create report").click()
+            expect(page.locator("#reports a")).to_be_visible(timeout=30000)
+            with page.expect_download() as download:page.locator("#reports a").click()
+            download.value.save_as(evidence/"report.md")
+            assert "AetherMolecule experiment report" in (evidence/"report.md").read_text()
+            page.screenshot(path=str(evidence/"report-workflow.png"),full_page=True)
+            assert not external
+            browser.close()
+        assert p.verify()["ok"]
+    finally:
+        process.terminate()
+        try:process.wait(timeout=10)
+        except subprocess.TimeoutExpired:process.kill();process.wait()
