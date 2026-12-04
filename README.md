@@ -35,3 +35,13 @@ CLI examples: `aethermolecule list "my lab"`, `aethermolecule verify "my lab"`, 
 `python -m pip install .[test]`; `python -m pytest -q`. Browser tests are a separate required lane: install `.[test,ui]`, run `python -m playwright install chromium`, then `python -m pytest -q -o addopts="" tests/ui`. FFmpeg and ffprobe are required for `python scripts/video_smoke.py`. Do not interpret scoped green CI as full release acceptance.
 
 See [Master Handoff](docs/Master-Implementation-Handoff.md), [evidence status](docs/verification/status.md), [stack decision](docs/adr/0001-stack.md) and [local interface](docs/adr/0002-local-interface.md). No drug design, synthesis guidance, target optimization or measured-property claims. G–L remain deferred.
+
+## Scientific publishing and replay
+
+- Exact search and bounded collection analytics: `aethermolecule search PROJECT --smarts '[#8]' --limit 50 --offset 0`, `aethermolecule analyze PROJECT`.
+- Publication graphics: [figure and plot guide](docs/guide/figures.md); browser exports actual comparison panels and descriptor plots.
+- Reproducibility: [evidence archive and replay guide](docs/guide/reproducibility.md). `aethermolecule export PROJECT RUN --format pack --output evidence.zip`; `aethermolecule verify-pack evidence.zip`; `aethermolecule replay PROJECT RUN`.
+- [Hash-locked offline install](docs/guide/offline-install.md) and verified backup/restore. Use `aethermolecule restore BACKUP NEW_PROJECT` to recover into a new directory.
+- Frame-only ZIP archives work without FFmpeg; rotation and label reveal are educational visualization, not dynamics. Browser render jobs expose progress and cancellation.
+
+The experiment environment now includes a computation pipeline version. Older snapshots lacking the version remain readable; exact replay/resume is intentionally refused rather than silently mixing algorithm versions. Existing conformer sets remain inspectable; new calculations use the new optimization-provenance cache key.

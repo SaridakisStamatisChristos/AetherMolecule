@@ -129,6 +129,21 @@ def test_local_browser(tmp_path):
             from aethermolecule.interchange import verify_pack
             assert verify_pack((evidence/"experiment.zip").read_bytes())["ok"]
             page.screenshot(path=str(evidence/"report-workflow.png"),full_page=True)
+            # Run a larger real collection, cancel through the browser, then resume.
+            page.locator("#collectionName").fill("Cancellation fixture")
+            page.get_by_role("button",name="Create",exact=True).click()
+            expect(page.locator("#collectionTitle")).to_have_text("Cancellation fixture")
+            page.locator("#file").set_input_files({"name":"cancel.smi","mimeType":"text/plain","buffer":b"CCO ethanol\n"*24})
+            page.get_by_role("button",name="Import into collection").click()
+            expect(page.locator("#importStatus")).to_have_text("Imported 24 valid, 0 invalid",timeout=60000)
+            page.locator("#runWorkers").select_option("2")
+            page.get_by_role("button",name="Run selected collection").click()
+            expect(page.locator("#runStatus")).to_contain_text("RUNNING",timeout=30000)
+            page.get_by_role("button",name="Cancel",exact=True).click()
+            expect(page.locator("#runStatus")).to_contain_text("CANCELLED",timeout=30000)
+            page.get_by_role("button",name="Resume",exact=True).click()
+            expect(page.locator("#runStatus")).to_contain_text("SUCCEEDED · 24 succeeded / 0 failed / 0 pending",timeout=120000)
+            page.screenshot(path=str(evidence/"cancel-resume.png"),full_page=True)
             assert not external
             browser.close()
         assert p.verify()["ok"]

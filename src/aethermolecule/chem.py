@@ -238,7 +238,7 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
         raise DomainError("embedding_failed", "No conformers generated")
     rows = []
     for cid in ids:
-        code, energy = None, None
+        code, energy, initial_energy = None, None, None
         initial=h.GetConformer(cid).GetPositions().tolist()
         if force_field != "none":
             if force_field == "UFF":
@@ -246,6 +246,9 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
             else:
                 props = AllChem.MMFFGetMoleculeProperties(h, mmffVariant=force_field)
                 ff = AllChem.MMFFGetMoleculeForceField(h, props, confId=cid)
+            if ff is None:raise DomainError("unsupported_force_field","Force field construction failed")
+            initial_energy=float(ff.CalcEnergy())
+            if not math.isfinite(initial_energy):raise DomainError("nonfinite","Invalid initial energy")
             code = ff.Minimize(maxIts=max_iterations)
             energy = float(ff.CalcEnergy())
         coords = h.GetConformer(cid).GetPositions().tolist()
@@ -255,7 +258,7 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
         rows.append(dict(id=digest(canonical_json([revision, seed, int(cid), cd, force_field]).encode()),
                          revision=revision, coordinates=coords, coordinate_digest=cd, unit="angstrom",
                          initial_coordinates=initial, initial_coordinate_digest=digest(canonical_json(initial).encode()),
-                         force_field=force_field, energy=energy, energy_unit="kcal/mol" if energy is not None else None,
+                         force_field=force_field, initial_energy=initial_energy, energy=energy, energy_unit="kcal/mol" if energy is not None else None,
                          convergence=code, status="unoptimized" if code is None else ("converged" if code==0 else "nonconverged")))
     return dict(revision=revision, version=VERSION, method="ETKDGv3", seed=seed, root_seed=root_seed,
                 threads=1, attempts=100, prune_rmsd=0.1, requested=count, actual=len(rows),

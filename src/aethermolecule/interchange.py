@@ -61,6 +61,7 @@ def verify_pack(raw):
                     check(rev["id"]==r["record_id"] and rev["revision"]==r["revision"] and rev["source_sha"]==r["input_sha"],"Revision provenance mismatch")
                     check(graph["graph_key"]==r["graph_key"]==graph_key(graph["smiles"],graph["policy"],graph["rdkit"]),"Graph identity digest mismatch")
                 if r["status"]=="SUCCEEDED":
+                    check(bool(r["revision"]),"Successful item requires a graph revision")
                     data=r["result"]["data"]
                     check(data["smiles"]==graph["smiles"],"Computed graph mismatch")
                     for c in data.get("conformers",{}).get("conformers",[]):

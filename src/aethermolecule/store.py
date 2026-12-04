@@ -241,7 +241,7 @@ class Project:
         row=self.inspect(record,revision)
         if not row["graph"]:raise DomainError("invalid_graph","Record has no valid graph")
         params=canonical_json({"seed":seed,"count":count,"force_field":force_field,"max_iterations":max_iterations,
-                               "rdkit":row["graph"]["rdkit"],"method":"ETKDGv3"})
+                               "rdkit":row["graph"]["rdkit"],"method":"ETKDGv3","optimization_provenance":2})
         with closing(self.connect()) as c:
             hit=c.execute("SELECT id,result FROM conformers WHERE revision=? AND parameters=?",(row["revision"],params)).fetchone()
         if hit:return {"set_id":hit[0],**json.loads(hit[1])}

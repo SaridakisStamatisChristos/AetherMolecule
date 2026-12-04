@@ -49,7 +49,7 @@ def normalize(spec):
     return json.loads(canonical_json(spec))
 
 def environment():
-    return {"python":platform.python_version(),"rdkit":md.version("rdkit"),"numpy":md.version("numpy"),"pillow":md.version("Pillow"),"platform":platform.platform()}
+    return {"python":platform.python_version(),"rdkit":md.version("rdkit"),"numpy":md.version("numpy"),"pillow":md.version("Pillow"),"platform":platform.platform(),"pipeline":"amol-experiment-v2"}
 
 def csv_cell(value,safe=True):
     if value is None:return ""
@@ -108,7 +108,7 @@ class Runner:
         with self.p.transaction() as c:
             run=c.execute("SELECT * FROM experiments WHERE id=?",(rid,)).fetchone()
             if not run:raise DomainError("run_missing","Unknown run")
-            allowed={"PENDING"} if not resume else {"CANCELLED","FAILED"}
+            allowed={"PENDING"} if not resume else {"PENDING","CANCELLED","FAILED"}
             if resume and recover:allowed.add("RUNNING")
             if run["state"] not in allowed:raise DomainError("run_state","Run cannot start in current state")
             frozen=json.loads(run["spec"])

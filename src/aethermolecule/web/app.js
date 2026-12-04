@@ -225,7 +225,7 @@ listen("compareNow","click",async()=>{if(!pinned||!current?.graph)return;const a
 });
 listen("runForm","submit",async e=>{e.preventDefault();const operations=[];if($("doDescriptors").checked)operations.push({kind:"descriptors",profile:"basic_v1"});if($("doFingerprints").checked)operations.push({kind:"fingerprints",profile:"morgan_r2_2048_chiral"});if($("doConformers").checked)operations.push({kind:"conformers",count:2,force_field:"none",max_iterations:200});
   const result=await api("runs",{schema_version:1,name:"Browser experiment",collection,operations,seed:Number($("runSeed").value),resources:{workers:Number($("runWorkers").value),timeout_seconds_per_item:Number($("runTimeout").value)},outputs:["csv","json","sdf","markdown"]});
-  runId=result.run_id;await listRuns();if(!result.job_id){message("runStatus","Run saved but not queued; use CLI to start pending run.",true);return;}await pollRun(runId);});
+  runId=result.run_id;await listRuns();if(!result.job_id){message("runStatus","Run saved but not queued; select Resume to start the pending run.",true);return;}await pollRun(runId);});
 listen("runPicker","change",()=>{runId=$("runPicker").value;if(runId)return pollRun(runId);runPoll++;message("runStatus","");});
 listen("cancelRun","click",async()=>{if(runId){await api("runs/"+runId+"/cancel",{});await pollRun(runId);}});
 listen("resumeRun","click",async()=>{if(runId){await api("runs/"+runId+"/resume",{});await pollRun(runId);}});
