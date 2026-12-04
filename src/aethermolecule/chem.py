@@ -166,3 +166,27 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
                 atom_map=[i if i < base_count else None for i in range(h.GetNumAtoms())],
                 elements=[a.GetSymbol() for a in h.GetAtoms()],
                 bonds=[[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in h.GetBonds()], conformers=rows)
+
+def sdf_block(smiles: str, coordinates: list[list[float]] | None = None) -> str:
+    """Serialize a graph; supplied conformer uses AddHs ordering and angstrom units."""
+    m=parse(smiles)
+    if coordinates is not None:
+        m=Chem.AddHs(m)
+        if len(coordinates)!=m.GetNumAtoms() or any(len(row)!=3 or any(not math.isfinite(x) for x in row) for row in coordinates):
+            raise DomainError("geometry","Coordinate and graph atom count mismatch")
+        conf=Chem.Conformer(m.GetNumAtoms())
+        conf.Set3D(True)
+        for i,row in enumerate(coordinates):
+            conf.SetAtomPosition(i,tuple(float(x) for x in row))
+        m.AddConformer(conf,assignId=True)
+    else:
+        rdDepictor.Compute2DCoords(m)
+    return Chem.MolToMolBlock(m,forceV3000=True)
+
+def validate_query(query: str) -> dict:
+    if not isinstance(query,str) or not query or len(query)>MAX_TEXT:
+        raise DomainError("invalid_query","Invalid or excessive SMARTS")
+    q=Chem.MolFromSmarts(query)
+    if q is None or not 1<=q.GetNumAtoms()<=128:
+        raise DomainError("invalid_query","Invalid or excessive SMARTS")
+    return {"valid":True,"atoms":q.GetNumAtoms(),"version":VERSION}

@@ -8,6 +8,7 @@ import sys
 from .domain import DomainError,canonical_json
 from .store import Project
 from .services import chemistry
+from .experiments import Runner
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog="aethermolecule")
@@ -29,6 +30,12 @@ def main(argv=None):
         if name=="conformers":
             q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
         if name=="backup":q.add_argument("destination")
+    for name in ("run","resume","cancel","status","export"):
+        q=sub.add_parser(name);q.add_argument("project")
+        q.add_argument("manifest" if name=="run" else "run")
+        if name=="resume":q.add_argument("--recover",action="store_true")
+        if name=="export":
+            q.add_argument("--format",required=True);q.add_argument("--output")
     try:
         a=p.parse_args(argv)
         c=a.command; code=0
@@ -50,7 +57,23 @@ def main(argv=None):
                 r=db.inspect(a.record)
                 if not r["graph"]:raise DomainError("invalid_graph","No graph")
                 result=chemistry("conformers",smiles=r["graph"]["smiles"],revision=r["revision"],root_seed=a.seed,count=a.count,force_field=a.force_field)
+            elif c in ("run","resume","cancel","status","export"):
+                runner=Runner(db)
+                if c=="run":
+                    from pathlib import Path
+                    with Path(a.manifest).open("rb") as f:raw=f.read(1024*1024+1)
+                    if len(raw)>1024*1024:raise DomainError("limit","Manifest exceeds one MiB")
+                    result=runner.execute(runner.create(json.loads(raw))["id"])
+                elif c=="resume":result=runner.execute(a.run,resume=True,recover=a.recover)
+                elif c=="cancel":result=runner.cancel(a.run)
+                elif c=="status":result=runner.status(a.run)
+                else:
+                    result,data=runner.export(a.run,a.format)
+                    if a.output:
+                        with open(a.output,"xb") as f:f.write(data)
+                if result.get("state") in {"FAILED","CANCELLED"}:code=4
             elif c=="search":
+                chemistry("validate_query",query=a.smarts)
                 result=[]
                 for item in db.list(limit=a.limit):
                     r=db.inspect(item["id"],item["current_revision"])

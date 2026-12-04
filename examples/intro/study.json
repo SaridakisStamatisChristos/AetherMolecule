@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "introductory-structure-study",
+  "collection": "default",
+  "operations": [
+    {
+      "kind": "descriptors",
+      "profile": "basic_v1"
+    },
+    {
+      "kind": "fingerprints",
+      "profile": "morgan_r2_2048_chiral"
+    },
+    {
+      "kind": "conformers",
+      "count": 2,
+      "force_field": "MMFF94",
+      "max_iterations": 200
+    }
+  ],
+  "seed": 1729,
+  "resources": {
+    "workers": 1,
+    "timeout_seconds_per_item": 30
+  },
+  "outputs": [
+    "csv",
+    "sdf",
+    "json",
+    "markdown"
+  ]
+}

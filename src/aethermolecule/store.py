@@ -57,8 +57,17 @@ class Project:
             with closing(self.connect()) as c:
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript(SCHEMA)
-        with closing(self.connect()) as c:
-            if [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")]!=[1]:
+        with self.transaction() as c:
+            versions=[r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")]
+            if versions==[1]:
+                for statement in (
+                    "CREATE TABLE experiments(id TEXT PRIMARY KEY, spec TEXT NOT NULL, spec_hash TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('PENDING','RUNNING','SUCCEEDED','FAILED','CANCELLED')), attempt INTEGER NOT NULL DEFAULT 0, token TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0)",
+                    "CREATE TABLE run_records(run_id TEXT NOT NULL REFERENCES experiments(id), ordinal INTEGER NOT NULL, record_id TEXT NOT NULL REFERENCES records(id), revision TEXT REFERENCES revisions(id), input_sha TEXT NOT NULL, graph_key TEXT, status TEXT NOT NULL CHECK(status IN ('PENDING','SUCCEEDED','FAILED')), result TEXT, PRIMARY KEY(run_id,ordinal), UNIQUE(run_id,record_id))",
+                    "CREATE TABLE artifacts(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES experiments(id), format TEXT NOT NULL, sha TEXT NOT NULL, size INTEGER NOT NULL, UNIQUE(run_id,format,sha))",
+                ):
+                    c.execute(statement)
+                c.execute("INSERT INTO schema_migrations VALUES(2)")
+            elif versions!=[1,2]:
                 raise DomainError("schema","Unsupported schema version")
 
     def connect(self):
@@ -212,12 +221,12 @@ class Project:
         with closing(self.connect()) as c:
             if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or c.execute("PRAGMA foreign_key_check").fetchone():
                 raise DomainError("integrity","SQLite integrity failed")
-            rows=c.execute("SELECT DISTINCT sha,size FROM inputs").fetchall()
+            rows=c.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts").fetchall()
         for sha,size in rows:
             p=self.blob_path(sha)
             if not p.is_file() or p.stat().st_size!=size or digest(p.read_bytes())!=sha:
                 raise DomainError("corrupt_blob","Missing or corrupt original input")
-        return {"ok":True,"inputs_verified":len(rows)}
+        return {"ok":True,"blobs_verified":len(rows)}
 
     def backup(self,destination):
         dest=safe(Path(os.path.abspath(destination)))
@@ -227,7 +236,7 @@ class Project:
         (dest/"blobs").mkdir()
         with closing(self.connect()) as src, closing(sqlite3.connect(dest/"project.sqlite")) as dst:
             src.backup(dst)
-            rows=dst.execute("SELECT DISTINCT sha,size FROM inputs").fetchall()
+            rows=dst.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts").fetchall()
         for sha,size in rows:
             data=self.blob_path(sha).read_bytes()
             if len(data)!=size or digest(data)!=sha:
