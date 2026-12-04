@@ -36,6 +36,10 @@ def main(argv=None):
             q.add_argument("--collection",default="default");q.add_argument("--cutoff",default="1/2")
         if name=="parent-view":
             q.add_argument("record");q.add_argument("--fragment",type=int,required=True);q.add_argument("--commit",action="store_true")
+    page=sub.add_parser("page");page.add_argument("project");page.add_argument("--collection",default="default")
+    page.add_argument("--limit",type=int,default=50);page.add_argument("--offset",type=int,default=0);page.add_argument("--q",default="")
+    page.add_argument("--tag",default="");page.add_argument("--duplicates",action="store_true");page.add_argument("--sort",default="id")
+    preview=sub.add_parser("preview-import");preview.add_argument("project");preview.add_argument("file");preview.add_argument("--format",required=True);preview.add_argument("--column",default="smiles")
     server=sub.add_parser("serve")
     server.add_argument("project");server.add_argument("--port",type=int,default=8765)
     server.add_argument("--add-project",action="append",default=[],metavar="ALIAS=PATH",help="Allow another existing local project in the browser")
@@ -84,6 +88,11 @@ def main(argv=None):
             if c=="init": result={"initialized":True}
             elif c=="verify": result=db.verify()
             elif c=="list":result=db.list(limit=a.limit,offset=a.offset)
+            elif c=="page":result=db.page(a.collection,a.limit,a.offset,a.q,a.tag,a.duplicates,a.sort)
+            elif c=="preview-import":
+                from .domain import MAX_INPUT
+                with open(a.file,"rb") as f:raw=f.read(MAX_INPUT+1)
+                result=db.preview_import(raw,a.format,a.column)
             elif c=="import":
                 result=db.import_file(a.file,a.format,a.column);code=4 if result["invalid"] else 0
             elif c=="inspect":result=db.inspect(a.record)

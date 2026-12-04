@@ -14,7 +14,7 @@ import tempfile
 import uuid
 from contextlib import contextmanager, closing
 from pathlib import Path
-from .domain import DomainError, MAX_INPUT, MAX_RECORDS, canonical_json, digest, Fingerprint
+from .domain import DomainError, MAX_INPUT, MAX_RECORDS, canonical_json, digest, Fingerprint, graph_key
 from .services import chemistry,batch_chemistry
 from .analytics import exact_search,collection_analysis
 
@@ -241,6 +241,7 @@ class Project:
         if duplicates:base+=" AND "+duplicate_sql+">1"
         with closing(self.connect()) as c:
             c.execute("BEGIN")
+            if not c.execute("SELECT 1 FROM collections WHERE id=?",(collection,)).fetchone():raise DomainError("collection","Unknown collection")
             total=c.execute("SELECT count(*)"+base,args).fetchone()[0]
             rows=[dict(r) for r in c.execute("SELECT r.id,r.name,r.ordinal,r.current_revision,r.error_json,v.graph_key, "+duplicate_sql+" AS duplicates"+base+" ORDER BY "+order+" LIMIT ? OFFSET ?",[*args,limit,offset])]
             for row in rows:
@@ -269,6 +270,7 @@ class Project:
         with closing(self.connect()) as c:
             hit=c.execute("SELECT id,result FROM conformers WHERE revision=? AND parameters=?",(row["revision"],params)).fetchone()
         if hit:return {"set_id":hit[0],**json.loads(hit[1])}
+        assert_toolkit(row["graph"])
         data=chemistry("conformers",smiles=row["graph"]["smiles"],revision=row["revision"],root_seed=seed,count=count,
                        force_field=force_field,max_iterations=max_iterations)
         with self.transaction() as c:
@@ -292,7 +294,9 @@ class Project:
         with closing(self.connect()) as c:
             row=c.execute("SELECT id,format,sha,size FROM artifacts WHERE id=? UNION ALL SELECT id,format,sha,size FROM render_artifacts WHERE id=?",(artifact_id,artifact_id)).fetchone()
         if row is None:raise DomainError("artifact_missing","Unknown artifact")
-        data=self.blob_path(row["sha"]).read_bytes()
+        path=self.blob_path(row["sha"])
+        if not path.is_file():raise DomainError("corrupt_blob","Artifact blob missing")
+        data=path.read_bytes()
         if len(data)!=row["size"] or digest(data)!=row["sha"]:raise DomainError("corrupt_blob","Artifact integrity failed")
         return dict(row),data
 
@@ -448,6 +452,28 @@ class Project:
         with closing(self.connect()) as c:
             if c.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or c.execute("PRAGMA foreign_key_check").fetchone():
                 raise DomainError("integrity","SQLite integrity failed")
+            if c.execute("""SELECT 1 FROM records r JOIN revisions v ON v.id=r.current_revision WHERE v.record_id<>r.id
+                         UNION SELECT 1 FROM revisions v JOIN revisions parent ON parent.id=v.parent WHERE parent.record_id<>v.record_id""").fetchone():
+                raise DomainError("integrity","Revision ownership mismatch")
+            try:
+                for v in c.execute("SELECT id,graph_key,graph_json FROM revisions"):
+                    g=json.loads(v["graph_json"])
+                    if v["graph_key"]!=g["graph_key"] or g["graph_key"]!=graph_key(g["smiles"],g["policy"],g["rdkit"]):
+                        raise DomainError("integrity","Representation key mismatch")
+                for f in c.execute("SELECT result FROM fingerprints"):
+                    x=json.loads(f[0]);bits=bytes.fromhex(x["hex_bits"])
+                    if len(bits)!=256 or digest(bits)!=x["digest"] or int.from_bytes(bits,"little").bit_count()!=x["active"]:
+                        raise DomainError("integrity","Fingerprint digest mismatch")
+                for v in c.execute("SELECT revision,result FROM conformers"):
+                    x=json.loads(v["result"])
+                    if x["revision"]!=v["revision"]:raise DomainError("integrity","Conformer revision mismatch")
+                    for item in x["conformers"]:
+                        if item["revision"]!=v["revision"] or item["coordinate_digest"]!=digest(canonical_json(item["coordinates"]).encode()):
+                            raise DomainError("integrity","Conformer digest mismatch")
+                for v in c.execute("SELECT spec,spec_hash FROM experiments"):
+                    if digest(v["spec"].encode())!=v["spec_hash"]:raise DomainError("integrity","Experiment manifest digest mismatch")
+            except DomainError:raise
+            except (ValueError,TypeError,KeyError,AttributeError) as exc:raise DomainError("integrity","Malformed persisted scientific record") from exc
             rows=c.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts UNION SELECT sha,size FROM render_artifacts").fetchall()
         for sha,size in rows:
             p=self.blob_path(sha)

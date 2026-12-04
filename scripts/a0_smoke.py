@@ -30,7 +30,13 @@ def main():
         paths=[p for p in d.files or [] if "license" in str(p).lower() and d.locate_file(p).is_file()]
         assert paths
         licenses[name]={"version":d.version,"requirements":d.requires,"license_files":{str(p):hashlib.sha256(d.locate_file(p).read_bytes()).hexdigest() for p in paths}}
-    report={"python":sys.version,"platform":platform.platform(),"rdkit":rdBase.rdkitVersion,
+    from aethermolecule.services import chemistry
+    import os
+    worker=chemistry("resource_status")
+    if os.environ.get("AMOL_REQUIRE_HARD_MEMORY")=="1":
+        assert worker["mode"] in {"hard_address_space","hard_windows_job"},worker
+    assert chemistry("identity",text="CCO")["smiles"]=="CCO"
+    report={"worker_memory":worker,"python":sys.version,"platform":platform.platform(),"rdkit":rdBase.rdkitVersion,
             "formula":"C2H6O","fingerprint_bits":6,"embedding":0,"atoms":9,"sdf_roundtrip":True,
             "licenses":licenses,"artifacts":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in out.glob("ethanol.*")}}
     (out/"smoke.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
