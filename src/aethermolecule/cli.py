@@ -1,0 +1,69 @@
+from __future__ import annotations
+import argparse
+import importlib.metadata as md
+import json
+import platform
+import shutil
+import sys
+from .domain import DomainError,canonical_json
+from .store import Project
+from .services import chemistry
+
+def main(argv=None):
+    p=argparse.ArgumentParser(prog="aethermolecule")
+    p.add_argument("--json",action="store_true",help="All results are JSON; accepted for explicit machine mode")
+    sub=p.add_subparsers(dest="command",required=True)
+    sub.add_parser("doctor")
+    for name in ("init","list","verify","import","inspect","descriptors","fingerprint","similar","search","conformers","backup"):
+        q=sub.add_parser(name);q.add_argument("project")
+        if name=="import":
+            q.add_argument("file");q.add_argument("--format",default="auto");q.add_argument("--column",default="smiles")
+        if name in ("inspect","descriptors","fingerprint","similar","conformers"):
+            q.add_argument("record")
+        if name=="list":
+            q.add_argument("--limit",type=int,default=100);q.add_argument("--offset",type=int,default=0)
+        if name=="similar":
+            q.add_argument("--top",type=int,default=20);q.add_argument("--threshold",default="0")
+        if name=="search":
+            q.add_argument("--smarts",required=True);q.add_argument("--limit",type=int,default=100)
+        if name=="conformers":
+            q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
+        if name=="backup":q.add_argument("destination")
+    try:
+        a=p.parse_args(argv)
+        c=a.command; code=0
+        if c=="doctor":
+            result={"python":sys.version,"platform":platform.platform(),"dependencies":{n:md.version(n) for n in ("rdkit","numpy","Pillow")},
+                    "ffmpeg_available":shutil.which("ffmpeg") is not None,"smoke":chemistry("identity",text="CCO")["smiles"]}
+        else:
+            db=Project(a.project,create=c=="init")
+            if c=="init": result={"initialized":True}
+            elif c=="verify": result=db.verify()
+            elif c=="list":result=db.list(limit=a.limit,offset=a.offset)
+            elif c=="import":
+                result=db.import_file(a.file,a.format,a.column);code=4 if result["invalid"] else 0
+            elif c=="inspect":result=db.inspect(a.record)
+            elif c in ("descriptors","fingerprint"):result=db.cached(a.record,c)
+            elif c=="similar":result=db.similarity(a.record,a.top,a.threshold)
+            elif c=="backup":result=db.backup(a.destination)
+            elif c=="conformers":
+                r=db.inspect(a.record)
+                if not r["graph"]:raise DomainError("invalid_graph","No graph")
+                result=chemistry("conformers",smiles=r["graph"]["smiles"],revision=r["revision"],root_seed=a.seed,count=a.count,force_field=a.force_field)
+            elif c=="search":
+                result=[]
+                for item in db.list(limit=a.limit):
+                    r=db.inspect(item["id"],item["current_revision"])
+                    if r["graph"]:
+                        try:
+                            m=chemistry("substructure",smiles=r["graph"]["smiles"],query=a.smarts)
+                            result.append({"record":r["id"],"revision":r["revision"],**m})
+                        except DomainError as exc:
+                            result.append({"record":r["id"],"revision":r["revision"],"error":exc.code});code=4
+        print(canonical_json(result));return code
+    except (DomainError,ValueError,OSError) as exc:
+        print(canonical_json({"code":getattr(exc,"code","error"),"message":str(exc)}),file=sys.stderr)
+        return 2 if isinstance(exc,ValueError) else 3
+
+if __name__=="__main__":
+    raise SystemExit(main())
