@@ -17,7 +17,7 @@ async function job(path,body){
   for(let i=0;i<1800;i++){
     const state=await api("jobs/"+r.job_id);
     if(state.state==="SUCCEEDED")return state.result;
-    if(state.state==="FAILED")throw Error(state.error.message);
+    if(state.state==="FAILED"||state.state==="CANCELLED")throw Error(state.error.message);
     await sleep(250);
   }
   throw Error("Polling budget reached; inspect the saved job or run.");
@@ -169,8 +169,27 @@ $("viewer").addEventListener("pointerdown",e=>{drag=[e.clientX,e.clientY];$("vie
 $("viewer").addEventListener("pointermove",e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.012;pitch+=(e.clientY-drag[1])*.012;drag=[e.clientX,e.clientY];drawViewer();});
 $("viewer").addEventListener("pointerup",()=>drag=null);$("viewer").addEventListener("pointercancel",()=>drag=null);
 listen("measure","click",async()=>{if(!conformer)return;const c=conformer,ix=sceneIndex;const r=await api("measure",{revision:c.revision,set_id:c.set_id,index:ix,a:Number($("measureA").value),b:Number($("measureB").value)});if(conformer===c&&sceneIndex===ix)message("measurement",r.distance.toFixed(5)+" Å");});
-listen("render","click",async()=>{if(!current?.graph)return;const b={revision:current.revision,format:$("graphicFormat").value,theme:$("theme").value,width:960,height:540,labels:$("atomLabels").checked};if($("use3d").checked){if(!conformer)throw Error("Generate conformers first");b.set_id=conformer.set_id;b.index=sceneIndex;}
-  message("globalStatus","Rendering scientific artifact…");const ref=await job("records/"+current.id+"/render",b);link("graphics",ref,"Download "+ref.format+" · "+ref.sha.slice(0,10));message("globalStatus","Artifact verified and stored");});
+let activeRender=null;
+listen("render","click",async()=>{
+  if(!current?.graph||activeRender)return;
+  const id=current.id,b={revision:current.revision,format:$("graphicFormat").value,theme:$("theme").value,width:960,height:540,labels:$("atomLabels").checked,timeline:$("renderTimeline").value};
+  if($("use3d").checked){if(!conformer)throw Error("Generate conformers first");b.set_id=conformer.set_id;b.index=sceneIndex;}
+  $("render").disabled=true;
+  try{
+    const j=await api("records/"+id+"/render",b);activeRender=j.job_id;$("cancelRender").disabled=false;
+    for(let i=0;i<1800;i++){
+      const state=await api("jobs/"+activeRender);
+      const p=state.progress;message("renderProgress",state.state+(p?" · "+p.phase+" "+p.done+"/"+p.total:""));
+      if(state.state==="SUCCEEDED"){
+        link("graphics",state.result,"Download "+state.result.format+" · "+state.result.sha.slice(0,10));return;
+      }
+      if(state.state==="FAILED"||state.state==="CANCELLED"){message("renderProgress",state.error.message,state.state==="FAILED");return;}
+      await sleep(250);
+    }
+    message("renderProgress","Polling budget reached; job ID "+activeRender,true);
+  }finally{activeRender=null;$("render").disabled=false;$("cancelRender").disabled=true;}
+});
+listen("cancelRender","click",async()=>{if(activeRender)await api("jobs/"+activeRender+"/cancel",{});});
 let searchCursor=null,searchEpoch=0;
 async function searchPage(spec){
   const epoch=++searchEpoch;$("nextSearch").disabled=true;

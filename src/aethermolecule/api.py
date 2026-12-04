@@ -40,22 +40,34 @@ class Jobs:
         self.lock=threading.Lock()
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="amol-job")
         self.rows={}
-    def submit(self,fn):
+        self.events={}
+    def submit(self,fn,cancellable=False):
+        event=threading.Event()
         with self.lock:
             if sum(x["state"] in {"PENDING","RUNNING"} for x in self.rows.values())>=2:
                 raise DomainError("busy","Local job queue is full")
             while len(self.rows)>=32:
                 old=next((k for k,v in self.rows.items() if v["state"] not in {"PENDING","RUNNING"}),None)
                 if old is None:raise DomainError("busy","Job queue is full")
-                del self.rows[old]
-            rid=new_id();self.rows[rid]={"id":rid,"state":"PENDING","result":None,"error":None}
+                del self.rows[old];self.events.pop(old,None)
+            rid=new_id();self.rows[rid]={"id":rid,"state":"PENDING","result":None,"error":None,
+                                        "cancellable":cancellable,"cancel_requested":False,"progress":None}
+            self.events[rid]=event
+        def progress(done,total,phase):
+            with self.lock:
+                self.rows[rid]["progress"]={"done":done,"total":total,"phase":phase}
         def task():
-            with self.lock:self.rows[rid]["state"]="RUNNING"
+            with self.lock:
+                if event.is_set():
+                    self.rows[rid].update(state="CANCELLED",error={"code":"cancelled","message":"Job cancelled before execution"})
+                    return
+                self.rows[rid]["state"]="RUNNING"
             try:
-                value=fn()
+                value=fn(event.is_set,progress) if cancellable else fn()
+                # A completed publication is authoritative even if a cancellation arrives late.
                 with self.lock:self.rows[rid].update(state="SUCCEEDED",result=value)
             except DomainError as exc:
-                with self.lock:self.rows[rid].update(state="FAILED",error={"code":exc.code,"message":str(exc)})
+                with self.lock:self.rows[rid].update(state="CANCELLED" if exc.code=="cancelled" else "FAILED",error={"code":exc.code,"message":str(exc)})
             except Exception:
                 with self.lock:self.rows[rid].update(state="FAILED",error={"code":"operation_error","message":"Local job failed"})
         self.pool.submit(task)
@@ -64,7 +76,18 @@ class Jobs:
         with self.lock:
             if rid not in self.rows:raise DomainError("job_missing","Job not found")
             return dict(self.rows[rid])
+    def cancel(self,rid):
+        with self.lock:
+            if rid not in self.rows:raise DomainError("job_missing","Job not found")
+            row=self.rows[rid]
+            if not row["cancellable"]:raise DomainError("job_state","Job is not cancellable by this endpoint")
+            if row["state"] in {"PENDING","RUNNING"}:
+                self.events[rid].set();row["cancel_requested"]=True
+            return dict(row)
     def close(self):
+        with self.lock:
+            for rid,row in self.rows.items():
+                if row["cancellable"] and row["state"] in {"PENDING","RUNNING"}:self.events[rid].set()
         self.pool.shutdown(wait=True,cancel_futures=True)
 
 class LabServer(ThreadingHTTPServer):
@@ -178,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(data,typ,attachment=ref["id"]+"."+ext)
             raise DomainError("route_missing","Unknown GET route")
         obj=self.body()
+        if len(path)==3 and path[0]=="jobs" and path[2]=="cancel":
+            fields(obj,[]);return self.send_json(j.cancel(id_value(path[1])))
         if path==["collections"]:
             fields(obj,["name"]);return self.send_json(p.create_collection(obj["name"]),201)
         if path==["import"]:
@@ -209,9 +234,11 @@ class Handler(BaseHTTPRequestHandler):
                 if obj["force_field"] not in {"none","MMFF94","MMFF94s","UFF"}:raise DomainError("force_field","Unsupported force field")
                 return self.send_json(j.submit(lambda:p.conformer_set(rid,rev,seed,count,obj["force_field"],it)),202)
             if action=="render":
-                fields(obj,["revision","format","theme"],["set_id","index","width","height","labels"])
+                fields(obj,["revision","format","theme"],["set_id","index","width","height","labels","fps","seconds","timeline"])
                 rev=id_value(obj["revision"]);sid=id_value(obj["set_id"]) if obj.get("set_id") else None
-                return self.send_json(j.submit(lambda:publish(p,rid,rev,obj["format"],obj["theme"],sid,obj.get("index",0),obj.get("width",960),obj.get("height",540),obj.get("labels",True))),202)
+                return self.send_json(j.submit(lambda cancel,progress:publish(p,rid,rev,obj["format"],obj["theme"],sid,
+                    obj.get("index",0),obj.get("width",960),obj.get("height",540),obj.get("labels",True),
+                    obj.get("fps",12),obj.get("seconds",2),obj.get("timeline","rotation"),cancel,progress),cancellable=True),202)
         if path==["measure"]:
             fields(obj,["revision","set_id","index","a","b"])
             scene=scene_from_set(p.get_conformer_set(id_value(obj["set_id"]),id_value(obj["revision"])),obj["index"])

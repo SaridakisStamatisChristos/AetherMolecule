@@ -78,11 +78,12 @@ def render_image(scene,width=960,height=540,yaw=0.0,pitch=0.25,zoom=1.0,theme="l
 def render_png(scene,**kwargs):
     out=io.BytesIO();render_image(scene,**kwargs).save(out,format="PNG",dpi=(144,144));return out.getvalue()
 
-def video(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=None):
+def video(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=None,progress=None,labels=True,timeline="rotation"):
     if type(fps)!=int or not 1<=fps<=30 or type(seconds)!=int or not 1<=seconds<=10 or fps*seconds>300:
         raise DomainError("limit","Video budget exceeded")
     if type(width)!=int or type(height)!=int or width%2 or height%2 or not 128<=width<=1920 or not 128<=height<=1080:
         raise DomainError("limit","Video dimensions must be bounded and even")
+    if timeline not in {"rotation","label_reveal"}:raise DomainError("timeline","Unsupported timeline")
     encoder=shutil.which("ffmpeg")
     if not encoder:raise DomainError("optional_missing","FFmpeg unavailable; SVG/PNG exports remain available")
     n=fps*seconds
@@ -91,7 +92,10 @@ def video(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=
         path=Path(root)
         for i in range(n):
             if cancel and cancel():raise DomainError("cancelled","Rendering cancelled")
-            render_image(scene,width,height,yaw=2*math.pi*i/n,theme=theme).save(path/f"frame-{i:04d}.png")
+            render_image(scene,width,height,yaw=2*math.pi*i/n if timeline=="rotation" else 0,theme=theme,
+                         labels=labels and (timeline=="rotation" or i>=n//2)).save(path/f"frame-{i:04d}.png")
+            if progress:progress(i+1,n,"frames")
+        if progress:progress(n,n,"encoding")
         output=path/"film.mp4"
         cmd=[encoder,"-nostdin","-hide_banner","-loglevel","error","-framerate",str(fps),"-i",str(path/"frame-%04d.png"),
              "-frames:v",str(n),"-c:v","libx264","-pix_fmt","yuv420p","-threads","1","-movflags","+faststart",str(output)]
@@ -109,9 +113,11 @@ def video(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=
         except OSError as exc:raise DomainError("encoder","Cannot start FFmpeg") from exc
         data=output.read_bytes()
         if len(data)<100 or len(data)>64*1024*1024:raise DomainError("encoder","Video output size invalid")
-        return data,{"frames":n,"fps":fps,"width":width,"height":height,"seconds":seconds,"timeline":"yaw=2*pi*n/frames; no molecular dynamics"}
+        return data,{"frames":n,"fps":fps,"width":width,"height":height,"seconds":seconds,"timeline":timeline,"frame_rule":"yaw=2*pi*i/frames or fixed camera with labels revealed at midpoint; no molecular dynamics","labels":labels}
 
-def publish(project,record,revision,fmt="svg",theme="laboratory",set_id=None,index=0,width=960,height=540,labels=True):
+def publish(project,record,revision,fmt="svg",theme="laboratory",set_id=None,index=0,width=960,height=540,labels=True,
+            fps=12,seconds=2,timeline="rotation",cancel=None,progress=None):
+    if cancel and cancel():raise DomainError("cancelled","Rendering cancelled")
     rec=project.inspect(record,revision)
     if not rec["graph"]:raise DomainError("invalid_graph","No graph for rendering")
     if set_id is None:
@@ -123,11 +129,12 @@ def publish(project,record,revision,fmt="svg",theme="laboratory",set_id=None,ind
         scene=scene_from_set(project.get_conformer_set(set_id,revision),index)
         if fmt=="svg":data=render_svg(scene,width,height,theme=theme,labels=labels)
         elif fmt=="png":data=render_png(scene,width=width,height=height,theme=theme,labels=labels)
-        elif fmt=="mp4":data,timeline=video(scene,width,height,theme=theme)
-        elif fmt=="frames":data,timeline=frame_bundle(scene,width,height,theme=theme)
+        elif fmt=="mp4":data,timeline_meta=video(scene,width,height,fps,seconds,theme,cancel,progress,labels,timeline)
+        elif fmt=="frames":data,timeline_meta=frame_bundle(scene,width,height,fps,seconds,theme,cancel,progress,labels,timeline)
         else:raise DomainError("format","Unsupported rendering format")
         meta={"scene":scene,"theme":theme,"width":width,"height":height,"labels":labels}
-        if fmt in {"mp4","frames"}:meta["timeline"]=timeline
+        if fmt in {"mp4","frames"}:meta["timeline"]=timeline_meta
+    if cancel and cancel():raise DomainError("cancelled","Rendering cancelled before publication")
     return project.publish_render(revision,fmt,data,meta)
 
 def compare_conformers(project,revision,a_set,a_index,b_set,b_index,subset="heavy"):
@@ -148,27 +155,30 @@ def compare_conformers(project,revision,a_set,a_index,b_set,b_index,subset="heav
             "rmsd":fit["rmsd"],"unit":"angstrom","rotation":fit["rotation"],"translation":fit["translation"],
             "determinant":fit["determinant"],"aligned_a":transformed,"reference_b":b["coordinates"]}
 
-def frame_bundle(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=None):
+def frame_bundle(scene,width=640,height=360,fps=12,seconds=2,theme="laboratory",cancel=None,progress=None,labels=True,timeline="rotation"):
     """Bounded self-contained ZIP of actual frames; usable without an encoder."""
     import zipfile
     if type(fps)!=int or not 1<=fps<=30 or type(seconds)!=int or not 1<=seconds<=10 or fps*seconds>300:
         raise DomainError("limit","Frame budget exceeded")
     if type(width)!=int or type(height)!=int or not 128<=width<=1920 or not 128<=height<=1080:
         raise DomainError("limit","Invalid frame dimensions")
+    if timeline not in {"rotation","label_reveal"}:raise DomainError("timeline","Unsupported timeline")
     n=fps*seconds
     if width*height*n>120_000_000:raise DomainError("limit","Total pixel budget exceeded")
     out=io.BytesIO()
     manifest={"schema_version":1,"scene":scene,"theme":theme,"fps":fps,"width":width,"height":height,
-              "frames":[],"timeline":"rigid rotation, no molecular dynamics"}
+              "frames":[],"timeline":timeline,"labels":labels,"limitations":"Camera rotation or label reveal, not molecular dynamics"}
     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_STORED) as z:
         def add(name,data):
             info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0));z.writestr(info,data)
         for i in range(n):
             if cancel and cancel():raise DomainError("cancelled","Rendering cancelled")
-            data=render_png(scene,width=width,height=height,yaw=2*math.pi*i/n,theme=theme)
+            visible=labels and (timeline=="rotation" or i>=n//2)
+            data=render_png(scene,width=width,height=height,yaw=2*math.pi*i/n if timeline=="rotation" else 0,theme=theme,labels=visible)
             name=f"frame-{i:04d}.png"
             if out.tell()+len(data)>60*1024*1024:raise DomainError("limit","Frame archive byte budget exceeded")
             add(name,data)
-            manifest["frames"].append({"path":name,"sha256":digest(data),"time_numerator":i,"time_denominator":fps})
+            manifest["frames"].append({"path":name,"sha256":digest(data),"time_numerator":i,"time_denominator":fps,"labels_visible":visible})
+            if progress:progress(i+1,n,"frames")
         add("manifest.json",canonical_json(manifest).encode())
     return out.getvalue(),manifest

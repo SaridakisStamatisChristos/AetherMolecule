@@ -111,6 +111,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install .
       - run: python scripts/run_examples.py evidence/examples
+      - run: python scripts/contact_sheet.py evidence/examples/contact-sheet
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
