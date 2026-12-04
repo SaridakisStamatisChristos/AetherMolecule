@@ -7,6 +7,8 @@ name = "aethermolecule"
 version = "1.0.0rc1"
 description = "Local-first educational molecular informatics laboratory"
 requires-python = ">=3.11,<3.13"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 dependencies = ["rdkit==2025.9.4", "numpy==2.3.5", "Pillow==12.3.0"]
 
 [project.optional-dependencies]

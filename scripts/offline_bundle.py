@@ -41,7 +41,13 @@ def wheel_inventory(wheelhouse,out):
                     license_paths.append({"wheel_path":n,"path":target.relative_to(out).as_posix(),"sha256":hashlib.sha256(data).hexdigest()})
                 if basename.endswith((".dll",".pyd",".dylib",".so")) or ".so." in basename:
                     native.append({"wheel_path":n,"bytes":z.getinfo(n).file_size})
-            if name.lower()!="aethermolecule":
+            if name.lower()=="aethermolecule":
+                assert m.get("License-Expression")=="MIT", "Project SPDX license missing or changed"
+                prefix=metadata[0].rsplit("/",1)[0]+"/licenses/"
+                for source in ("LICENSE","THIRD_PARTY_NOTICES.md"):
+                    assert source in m.get_all("License-File",[]), (name,source,"metadata")
+                    assert z.read(prefix+source)==Path(source).read_bytes(), (name,source,"license bytes")
+            else:
                 assert license_paths, "Missing third-party license files: "+name
             packages.append({"name":name,"version":version,"wheel":wheel.name,"sha256":sha,
                              "license_expression":m.get("License-Expression"),"license_metadata":m.get("License"),
