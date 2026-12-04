@@ -16,6 +16,7 @@ def main(argv=None):
     p.add_argument("--json",action="store_true",help="All results are JSON; accepted for explicit machine mode")
     sub=p.add_subparsers(dest="command",required=True)
     sub.add_parser("doctor")
+    verify_pack_parser=sub.add_parser("verify-pack");verify_pack_parser.add_argument("archive")
     for name in ("init","list","verify","import","inspect","descriptors","fingerprint","similar","search","conformers","backup","analyze","parent-view"):
         q=sub.add_parser(name);q.add_argument("project")
         if name=="import":
@@ -41,7 +42,7 @@ def main(argv=None):
     render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4","frames"],default="svg")
     render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
     render.add_argument("--output");render.add_argument("--width",type=int,default=960);render.add_argument("--height",type=int,default=540)
-    for name in ("run","resume","cancel","status","export"):
+    for name in ("run","resume","cancel","status","export","replay"):
         q=sub.add_parser(name);q.add_argument("project")
         q.add_argument("manifest" if name=="run" else "run")
         if name=="resume":q.add_argument("--recover",action="store_true")
@@ -63,6 +64,10 @@ def main(argv=None):
             result={"python":sys.version,"platform":platform.platform(),"dependencies":{n:md.version(n) for n in ("rdkit","numpy","Pillow")},
                     "ffmpeg_available":shutil.which("ffmpeg") is not None,"smoke":chemistry("identity",text="CCO")["smiles"],
                     "worker_memory":chemistry("resource_status")}
+        elif c=="verify-pack":
+            from .interchange import verify_pack,CAP
+            with open(a.archive,"rb") as f:raw=f.read(CAP+1)
+            result=verify_pack(raw)
         else:
             db=Project(a.project,create=c=="init")
             if c=="serve":
@@ -104,13 +109,14 @@ def main(argv=None):
                 if a.output:
                     _,data=db.artifact(result["id"])
                     with open(a.output,"xb") as f:f.write(data)
-            elif c in ("run","resume","cancel","status","export"):
+            elif c in ("run","resume","cancel","status","export","replay"):
                 runner=Runner(db)
                 if c=="run":
                     from pathlib import Path
                     with Path(a.manifest).open("rb") as f:raw=f.read(1024*1024+1)
                     if len(raw)>1024*1024:raise DomainError("limit","Manifest exceeds one MiB")
                     result=runner.execute(runner.create(json.loads(raw))["id"])
+                elif c=="replay":result=runner.replay(a.run)
                 elif c=="resume":result=runner.execute(a.run,resume=True,recover=a.recover)
                 elif c=="cancel":result=runner.cancel(a.run)
                 elif c=="status":result=runner.status(a.run)

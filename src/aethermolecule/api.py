@@ -173,8 +173,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path[2]=="report":return self.send_json(r.report(rid))
             if len(path)==2 and path[0]=="artifacts":
                 ref,data=p.artifact(id_value(path[1]));fmt=ref["format"]
-                ext={"csv-raw":"csv","markdown":"md","frames":"zip"}.get(fmt,fmt)
-                typ={"json":"application/json","csv":"text/csv","csv-raw":"text/csv","sdf":"chemical/x-mdl-sdfile","markdown":"text/markdown","svg":"image/svg+xml","png":"image/png","mp4":"video/mp4","frames":"application/zip"}[fmt]
+                ext={"csv-raw":"csv","markdown":"md","frames":"zip","pack":"zip"}.get(fmt,fmt)
+                typ={"json":"application/json","csv":"text/csv","csv-raw":"text/csv","sdf":"chemical/x-mdl-sdfile","markdown":"text/markdown","svg":"image/svg+xml","png":"image/png","mp4":"video/mp4","frames":"application/zip","pack":"application/zip"}[fmt]
                 return self.send_data(data,typ,attachment=ref["id"]+"."+ext)
             raise DomainError("route_missing","Unknown GET route")
         obj=self.body()

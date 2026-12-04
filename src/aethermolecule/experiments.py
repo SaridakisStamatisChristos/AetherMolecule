@@ -184,6 +184,22 @@ class Runner:
                 c.execute("UPDATE experiments SET state=?,token=NULL WHERE id=?",(state,rid))
         return self.status(rid)
 
+    def replay(self,rid):
+        """Create a new run from the exact frozen input snapshot, not the current collection."""
+        new=new_id()
+        with self.p.transaction() as c:
+            old=c.execute("SELECT spec,spec_hash,state FROM experiments WHERE id=?",(rid,)).fetchone()
+            if old is None:raise DomainError("run_missing","Unknown run")
+            if old["state"] in {"RUNNING","PENDING"}:raise DomainError("run_state","Finish or cancel the source run")
+            require(digest(old["spec"].encode())==old["spec_hash"],"Source manifest digest mismatch")
+            frozen=json.loads(old["spec"]);normalize(frozen["spec"])
+            require(frozen["environment"]==environment(),"Environment changed; exact replay unavailable")
+            c.execute("INSERT INTO experiments(id,spec,spec_hash,state) VALUES(?,?,?,'PENDING')",(new,old["spec"],old["spec_hash"]))
+            c.execute("""INSERT INTO run_records(run_id,ordinal,record_id,revision,input_sha,graph_key,status)
+                SELECT ?,ordinal,record_id,revision,input_sha,graph_key,'PENDING'
+                FROM run_records WHERE run_id=? ORDER BY ordinal""",(new,rid))
+        return self.execute(new)
+
     def report(self,rid):
         status=self.status(rid)
         with closing(self.p.connect()) as c:
@@ -195,9 +211,12 @@ class Runner:
         return {"schema_version":1,"run":status,"manifest":frozen,"records":rows,
                 "result_digest":digest(canonical_json(deterministic).encode()),
                 "limitations":["Computed descriptors and conformers are method-dependent estimates.","No measured or biological claims."],
-                "rerun_argv":["aethermolecule","run","PROJECT","MANIFEST"]}
+                "rerun_argv":["aethermolecule","replay","PROJECT",rid]}
 
     def export(self,rid,fmt):
+        if fmt=="pack":
+            from .interchange import export_pack
+            return export_pack(self,rid)
         if fmt not in {"csv","csv-raw","json","sdf","markdown"}:raise DomainError("format","Unsupported export format")
         report=self.report(rid)
         if report["run"]["state"]=="RUNNING":raise DomainError("run_state","Stop or finish run before export")
@@ -221,7 +240,13 @@ class Runner:
                 for conf in conformers or [None]:
                     block=chemistry("sdf_block",smiles=x["smiles"],coordinates=conf["coordinates"] if conf else None)
                     props={"record_id":r["record_id"],"revision":r["revision"],"conformer_id":conf["id"] if conf else "",
-                           "coordinate_kind":"computed_conformer" if conf else "2d_depiction"}
+                           "coordinate_kind":"computed_conformer" if conf else "2d_depiction","graph_key":r["graph_key"],
+                           "source_sha256":r["input_sha"],"coordinate_unit":"angstrom" if conf else "",
+                           "coordinate_digest":conf["coordinate_digest"] if conf else "",
+                           "force_field":conf["force_field"] if conf else "",
+                           "convergence_status":conf["status"] if conf else "",
+                           "root_seed":str(x.get("conformers",{}).get("root_seed","")),
+                           "atom_map":canonical_json(x.get("conformers",{}).get("atom_map",[])) if conf else "[]"}
                     blocks.append(block+"\n"+"\n".join(">  <"+k+">\n"+v+"\n" for k,v in props.items())+"\n$$$$\n")
             data="".join(blocks).encode("utf-8")
         else:
