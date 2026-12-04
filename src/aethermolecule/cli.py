@@ -9,6 +9,7 @@ from .domain import DomainError,canonical_json
 from .store import Project
 from .services import chemistry
 from .experiments import Runner
+from .render import publish
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog="aethermolecule")
@@ -30,6 +31,10 @@ def main(argv=None):
         if name=="conformers":
             q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
         if name=="backup":q.add_argument("destination")
+    render=sub.add_parser("render")
+    render.add_argument("project");render.add_argument("record");render.add_argument("--format",choices=["svg","png","mp4"],default="svg")
+    render.add_argument("--theme",default="laboratory");render.add_argument("--set-id");render.add_argument("--index",type=int,default=0)
+    render.add_argument("--output");render.add_argument("--width",type=int,default=960);render.add_argument("--height",type=int,default=540)
     for name in ("run","resume","cancel","status","export"):
         q=sub.add_parser(name);q.add_argument("project")
         q.add_argument("manifest" if name=="run" else "run")
@@ -56,7 +61,13 @@ def main(argv=None):
             elif c=="conformers":
                 r=db.inspect(a.record)
                 if not r["graph"]:raise DomainError("invalid_graph","No graph")
-                result=chemistry("conformers",smiles=r["graph"]["smiles"],revision=r["revision"],root_seed=a.seed,count=a.count,force_field=a.force_field)
+                result=db.conformer_set(a.record,r["revision"],a.seed,a.count,a.force_field)
+            elif c=="render":
+                r=db.inspect(a.record)
+                result=publish(db,a.record,r["revision"],a.format,a.theme,a.set_id,a.index,a.width,a.height)
+                if a.output:
+                    _,data=db.artifact(result["id"])
+                    with open(a.output,"xb") as f:f.write(data)
             elif c in ("run","resume","cancel","status","export"):
                 runner=Runner(db)
                 if c=="run":

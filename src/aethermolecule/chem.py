@@ -1,6 +1,9 @@
 """Only module handling mutable RDKit objects."""
 from __future__ import annotations
 import math
+import json
+import base64
+from .themes import THEMES, rgb
 from rdkit import Chem, rdBase, DataStructs
 from rdkit.Chem import AllChem, Crippen, Descriptors, Lipinski, rdMolDescriptors, rdFingerprintGenerator, rdDepictor
 from rdkit.Chem.Draw import rdMolDraw2D
@@ -102,18 +105,101 @@ def substructure(smiles: str, query: str, chiral: bool = True, max_matches: int 
     return {"matches": [list(x) for x in matches[:max_matches]], "complete": len(matches) <= max_matches,
             "chiral": chiral, "query": query, "version": VERSION}
 
-def depiction(smiles: str, highlights: list[int] | None = None, width: int = 640, height: int = 420) -> str:
-    if not 64 <= width <= 2400 or not 64 <= height <= 2400:
+def draw_2d(smiles: str, highlights: list[int] | None = None, width: int = 640, height: int = 420,
+            theme: str = "laboratory", labels: bool = False, fmt: str = "svg") -> str:
+    if type(width)!=int or type(height)!=int or not 64 <= width <= 2400 or not 64 <= height <= 2400:
         raise DomainError("limit", "Depiction size outside limits")
+    if theme not in THEMES or fmt not in {"svg","png"}:
+        raise DomainError("theme","Invalid theme or format")
     m = parse(smiles)
     rdDepictor.Compute2DCoords(m)
     atoms = highlights or []
-    if any(not isinstance(i, int) or i < 0 or i >= m.GetNumAtoms() for i in atoms):
+    if any(type(i)!=int or i < 0 or i >= m.GetNumAtoms() for i in atoms):
         raise DomainError("atom_mapping", "Invalid highlighted atom index")
-    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+    drawer = rdMolDraw2D.MolDraw2DSVG(width,height) if fmt=="svg" else rdMolDraw2D.MolDraw2DCairo(width,height)
+    t=THEMES[theme];options=drawer.drawOptions()
+    options.setBackgroundColour(rgb(t["background"]))
+    options.setSymbolColour(rgb(t["foreground"]))
+    options.setLegendColour(rgb(t["foreground"]))
+    options.setHighlightColour(rgb(t["accent"]))
+    options.setAtomPalette({i:rgb(t["elements"].get(Chem.GetPeriodicTable().GetElementSymbol(i),t["foreground"])) for i in range(1,119)})
+    options.addAtomIndices=labels
     drawer.DrawMolecule(m, highlightAtoms=atoms)
     drawer.FinishDrawing()
-    return drawer.GetDrawingText()
+    result=drawer.GetDrawingText()
+    return result if fmt=="svg" else base64.b64encode(result).decode("ascii")
+
+def depiction(smiles: str, highlights: list[int] | None = None, width: int = 640, height: int = 420,
+              theme: str = "laboratory", labels: bool = False) -> str:
+    return draw_2d(smiles,highlights,width,height,theme,labels)
+
+def edit_graph(smiles: str, operations: list[dict]) -> dict:
+    if not isinstance(operations,list) or not 1<=len(operations)<=32:
+        raise DomainError("edit","Invalid edit operation count")
+    source=parse(smiles);m=Chem.RWMol(source)
+    for a in m.GetAtoms():a.SetIntProp("_amolOriginalIndex",a.GetIdx())
+    elements={"H","B","C","N","O","F","P","S","Cl","Br","I"}
+    bondtypes={"single":Chem.BondType.SINGLE,"double":Chem.BondType.DOUBLE,"triple":Chem.BondType.TRIPLE}
+    def atom(i):
+        if type(i)!=int or not 0<=i<m.GetNumAtoms():raise DomainError("atom_mapping","Unknown atom index")
+        return m.GetAtomWithIdx(i)
+    for op in operations:
+        if not isinstance(op,dict):raise DomainError("edit","Operation must be an object")
+        k=op.get("kind")
+        if k in {"add_atom","set_atom"}:
+            fields={"kind","element","charge"}|({"index"} if k=="set_atom" else set())
+            if set(op)!=fields or op["element"] not in elements or type(op["charge"])!=int or not -3<=op["charge"]<=3:
+                raise DomainError("edit","Unsupported element, charge or fields")
+            if k=="add_atom":
+                a=Chem.Atom(op["element"]);a.SetFormalCharge(op["charge"]);m.AddAtom(a)
+            else:
+                a=atom(op["index"])
+                a.SetAtomicNum(Chem.GetPeriodicTable().GetAtomicNumber(op["element"]));a.SetFormalCharge(op["charge"])
+        elif k=="delete_atom":
+            if set(op)!={"kind","index"}:raise DomainError("edit","Invalid delete fields")
+            atom(op["index"]);m.RemoveAtom(op["index"])
+        elif k in {"add_bond","set_bond","delete_bond"}:
+            fields={"kind","a","b"}|({"bond"} if k!="delete_bond" else set())
+            if set(op)!=fields:raise DomainError("edit","Invalid bond fields")
+            a,b=op["a"],op["b"];atom(a);atom(b)
+            if a==b:raise DomainError("edit","Self-bond is invalid")
+            old=m.GetBondBetweenAtoms(a,b)
+            if k=="add_bond":
+                if old is not None or op["bond"] not in bondtypes:raise DomainError("edit","Invalid new bond")
+                m.AddBond(a,b,bondtypes[op["bond"]])
+            elif k=="set_bond":
+                if old is None or old.GetIsAromatic() or op["bond"] not in bondtypes:raise DomainError("edit","Cannot change this bond")
+                old.SetBondType(bondtypes[op["bond"]])
+            else:
+                if old is None:raise DomainError("edit","Unknown bond")
+                m.RemoveBond(a,b)
+        else:raise DomainError("edit","Unknown edit operation")
+        if m.GetNumAtoms()>MAX_ATOMS or m.GetNumHeavyAtoms()>MAX_HEAVY_ATOMS:raise DomainError("limit","Graph exceeds atom limit")
+    if m.GetNumAtoms()==0:raise DomainError("empty","Edit removed all atoms")
+    try:
+        Chem.SanitizeMol(m)
+        Chem.AssignStereochemistry(m,cleanIt=True,force=True)
+        s=Chem.MolToSmiles(m,canonical=True,isomericSmiles=True)
+        result=identity(s)
+    except (ValueError,RuntimeError) as exc:
+        raise DomainError("invalid_graph","Edited graph cannot be sanitized") from exc
+    mapping=None
+    try:
+        order=json.loads(m.GetProp("_smilesAtomOutputOrder"))
+        if sorted(order)==list(range(m.GetNumAtoms())) and len(order)==len(result["atoms"]):
+            mapped=[]
+            for new,old in enumerate(order):
+                a=m.GetAtomWithIdx(old);b=result["atoms"][new]
+                if (a.GetSymbol(),a.GetIsotope(),a.GetFormalCharge(),a.GetAtomMapNum())!=(b["element"],b["isotope"],b["charge"],b["atom_map"]):break
+                mapped.append(a.GetIntProp("_amolOriginalIndex") if a.HasProp("_amolOriginalIndex") else None)
+            if len(mapped)==len(order):mapping=mapped
+    except (KeyError,ValueError,RuntimeError):pass
+    warnings=["Atom indices are revision-scoped; previous conformers are not transferred."]
+    if any(a.GetChiralTag()!=Chem.ChiralType.CHI_UNSPECIFIED for a in source.GetAtoms()) or any(b.GetStereo()!=Chem.BondStereo.STEREONONE for b in source.GetBonds()):
+        warnings.append("Review stereochemical changes after editing; sanitization can remove no-longer-valid stereo assignments.")
+    if Chem.GetFormalCharge(source)!=sum(a["charge"] for a in result["atoms"]):warnings.append("Formal charge changed.")
+    if mapping is None:warnings.append("Atom correspondence was not verified.")
+    return {"graph":result,"mapping":mapping,"warnings":warnings}
 
 def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
                force_field: str = "none", max_iterations: int = 200) -> dict:

@@ -7,7 +7,8 @@ from . import chem
 OPERATIONS = {"identity": chem.identity, "descriptors": chem.descriptor_values,
               "fingerprint": chem.fingerprint, "substructure": chem.substructure,
               "depiction": chem.depiction, "conformers": chem.conformers,
-              "sdf_block": chem.sdf_block, "validate_query": chem.validate_query}
+              "sdf_block": chem.sdf_block, "validate_query": chem.validate_query,
+              "edit_graph": chem.edit_graph, "draw_2d": chem.draw_2d}
 
 def main():
     try:
