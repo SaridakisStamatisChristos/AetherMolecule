@@ -68,6 +68,52 @@ def test_local_browser(tmp_path):
             download.value.save_as(evidence/"conformer.png")
             assert (evidence/"conformer.png").read_bytes().startswith(b"\x89PNG")
             page.screenshot(path=str(evidence/"laboratory.png"),full_page=True)
+            page.get_by_role("button",name="Pin conformer").click()
+            page.get_by_role("button",name="Align to pinned").click()
+            expect(page.locator("#alignmentView svg")).to_be_visible(timeout=30000)
+            expect(page.locator("#alignmentStatus")).to_contain_text("0.00000 Å")
+            page.locator("#atom-1").focus();page.keyboard.press("Enter")
+            expect(page.locator("#measureA")).to_have_value("1")
+            # Deliberately hold an authentic old descriptor response, then deliver after a different selection.
+            page.get_by_role("button",name="Water",exact=True).click()
+            expect(page.locator("#formula")).to_have_text("H2O")
+            held=[]
+            def delay_descriptor(route):
+                held.append(route)
+            pattern="**/api/v1/records/*/descriptors?*"
+            page.route(pattern,delay_descriptor)
+            page.get_by_role("button",name="Ethanol",exact=True).click()
+            page.wait_for_timeout(500)
+            assert held
+            page.get_by_role("button",name="Water",exact=True).click()
+            page.wait_for_timeout(500)
+            assert len(held)>=2
+            held[-1].continue_()
+            expect(page.locator("#formula")).to_have_text("H2O")
+            held[0].continue_()
+            page.wait_for_timeout(700)
+            expect(page.locator("#formula")).to_have_text("H2O")
+            page.unroute(pattern,delay_descriptor)
+            page.get_by_role("button",name="Pin current molecule").click()
+            page.get_by_role("button",name="Ethanol",exact=True).click()
+            expect(page.locator("#formula")).to_have_text("C2H6O")
+            page.get_by_role("button",name="Export pinned + current figure").click()
+            expect(page.locator("#figureLinks a")).to_be_visible(timeout=60000)
+            with page.expect_download() as download:page.locator("#figureLinks a").click()
+            download.value.save_as(evidence/"comparison.svg")
+            page.locator("#figureFormat").select_option("png")
+            page.get_by_role("button",name="Export plot").click()
+            expect(page.locator("#plotLinks a")).to_be_visible(timeout=60000)
+            with page.expect_download() as download:page.locator("#plotLinks a").click()
+            download.value.save_as(evidence/"histogram.png")
+            assert (evidence/"histogram.png").read_bytes().startswith(b"\\x89PNG")
+            for width,height in [(1024,768),(1920,1080)]:
+                page.set_viewport_size({"width":width,"height":height})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                page.locator("#theme").focus()
+                assert page.evaluate("document.activeElement.id")== "theme"
+                page.screenshot(path=str(evidence/f"viewport-{width}.png"),full_page=True)
+            page.set_viewport_size({"width":1366,"height":768})
             page.get_by_role("button",name="Run selected collection").click()
             expect(page.locator("#runStatus")).to_contain_text("FAILED · 2 succeeded / 1 failed / 0 pending",timeout=120000)
             page.get_by_role("button",name="Create report").click()
@@ -75,6 +121,13 @@ def test_local_browser(tmp_path):
             with page.expect_download() as download:page.locator("#reports a").click()
             download.value.save_as(evidence/"report.md")
             assert "AetherMolecule experiment report" in (evidence/"report.md").read_text()
+            page.locator("#reportFormat").select_option("pack")
+            page.get_by_role("button",name="Create report").click()
+            expect(page.locator("#reports a")).to_have_count(2,timeout=60000)
+            with page.expect_download() as download:page.locator("#reports a").first.click()
+            download.value.save_as(evidence/"experiment.zip")
+            from aethermolecule.interchange import verify_pack
+            assert verify_pack((evidence/"experiment.zip").read_bytes())["ok"]
             page.screenshot(path=str(evidence/"report-workflow.png"),full_page=True)
             assert not external
             browser.close()

@@ -31,13 +31,15 @@ async function collections(){
   const data=await api("project");const nav=$("collections");nav.replaceChildren();
   for(const c of data.collections){
     const b=node("button",c.name+" · "+c.count);b.type="button";b.setAttribute("aria-current",String(c.id===collection));
-    b.addEventListener("click",async()=>{collection=c.id;offset=0;$("collectionTitle").textContent=c.name;await collections();await records();});
+    b.addEventListener("click",async()=>{collection=c.id;offset=0;searchEpoch++;searchCursor=null;$("nextSearch").disabled=true;$("searchResults").replaceChildren();message("searchStatus","");$("collectionTitle").textContent=c.name;await collections();await records();});
     nav.append(b);if(c.id===collection)$("collectionTitle").textContent=c.name;
   }
 }
+let recordsEpoch=0;
 async function records(){
+  const epoch=++recordsEpoch;
   const params=new URLSearchParams({collection,offset:String(offset),limit:"50",q:$("query").value,tag:$("tagFilter").value,sort:$("sort").value,duplicates:$("duplicates").checked?"1":"0"});
-  const data=await api("records?"+params);total=data.total;$("recordCount").textContent=total+" records";
+  const data=await api("records?"+params);if(epoch!==recordsEpoch)return;total=data.total;$("recordCount").textContent=total+" records";
   const tbody=$("recordRows");tbody.replaceChildren();
   for(const r of data.items){
     const tr=node("tr");tr.dataset.record=r.id;if(current&&current.id===r.id)tr.classList.add("selected");
@@ -48,11 +50,11 @@ async function records(){
   $("prev").disabled=offset===0;$("next").disabled=offset+50>=total;
 }
 function resetViewer(){
-  conformer=null;sceneIndex=0;yaw=0;pitch=.25;zoom=1;$("viewerPanel").hidden=true;$("viewer").replaceChildren();$("use3d").checked=false;message("conformerStatus","");message("measurement","");
+  conformer=null;sceneIndex=0;yaw=0;pitch=.25;zoom=1;$("viewerPanel").hidden=true;$("viewer").replaceChildren();$("alignmentView").replaceChildren();message("alignmentStatus","");$("use3d").checked=false;message("conformerStatus","");message("measurement","");
 }
 async function selectRecord(id,matched=[]){
   const epoch=++selectionEpoch;pendingEdit=null;$("commitEdit").disabled=true;
-  message("recordStatus","Loading revision…");resetViewer();highlight=matched;
+  message("recordStatus","Loading revision…");current=null;$("recordDetail").hidden=true;resetViewer();highlight=matched;
   try{
     const rec=await api("records/"+id);if(epoch!==selectionEpoch)return;current=rec;
     $("recordTitle").textContent=rec.name||"Molecule";$("recordDetail").hidden=!rec.graph;
@@ -99,8 +101,9 @@ function drawViewer(){
   const order=pts.map((_,i)=>i).sort((a,b)=>pts[a][2]-pts[b][2]||a-b);
   for(const i of order){
     const [x,y]=pts[i],e=els[i],r=style==="ball"?Math.max(5,Math.min(38,scale*.14)):Math.max(5,Math.min(120,scale*(radii[e]||1.7)*.5));
-    const circle=svgEl("circle",{id:"atom-"+i,cx:x,cy:y,r,fill:t.elements[e]||t.foreground,stroke:t.background,"stroke-width":1.5,tabindex:0,"aria-label":e+" atom "+i});
-    circle.addEventListener("click",()=>{$("measureA").value=String(i);});svg.append(circle);
+    const circle=svgEl("circle",{id:"atom-"+i,cx:x,cy:y,r,fill:t.elements[e]||t.foreground,stroke:t.background,"stroke-width":1.5,tabindex:0,role:"button","aria-label":e+" atom "+i});
+    const pick=()=>{$("measureA").value=String(i);};
+    circle.addEventListener("click",pick);circle.addEventListener("keydown",ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();pick();}});svg.append(circle);
     if($("atomLabels").checked){const text=svgEl("text",{x,y:y-r-4,fill:t.foreground,"font-size":12,"text-anchor":"middle"});text.textContent=e+i;svg.append(text);}
   }
   const title=svgEl("text",{x:20,y:24,fill:t.foreground,"font-size":13});title.textContent="Computed conformer • Å";svg.append(title);
@@ -146,8 +149,8 @@ listen("prev","click",async()=>{offset=Math.max(0,offset-50);await records();});
 listen("next","click",async()=>{offset+=50;await records();});
 listen("tagForm","submit",async e=>{e.preventDefault();if(!current)return;await api("records/"+current.id+"/tag",{tag:$("newTag").value});$("newTag").value="";await selectRecord(current.id);});
 listen("editorForm","input",()=>{pendingEdit=null;$("commitEdit").disabled=true;});
-listen("editorForm","submit",async e=>{e.preventDefault();if(!current?.graph)return;const id=current.id,revision=current.revision,ops=operations();pendingEdit=null;$("commitEdit").disabled=true;
-  try{const x=await api("records/"+id+"/edit-preview",{revision,operations:ops});if(current.id!==id||current.revision!==revision)return;pendingEdit={id,revision,operations:ops};$("commitEdit").disabled=false;message("editStatus","Preview: "+x.graph.smiles+" · "+x.warnings.join(" "));}catch(err){message("editStatus",errorMessage(err),true);}
+listen("editorForm","submit",async e=>{e.preventDefault();if(!current?.graph)return;const id=current.id,revision=current.revision,ops=operations(),epoch=selectionEpoch;pendingEdit=null;$("commitEdit").disabled=true;
+  try{const x=await api("records/"+id+"/edit-preview",{revision,operations:ops});if(epoch!==selectionEpoch||current?.id!==id||current.revision!==revision)return;pendingEdit={id,revision,operations:ops};$("commitEdit").disabled=false;message("editStatus","Preview: "+x.graph.smiles+" · "+x.warnings.join(" "));}catch(err){message("editStatus",errorMessage(err),true);}
 });
 listen("commitEdit","click",async()=>{const p=pendingEdit;if(!p)return;$("commitEdit").disabled=true;try{await api("records/"+p.id+"/edit",{revision:p.revision,operations:p.operations});message("editStatus","Revision committed");await selectRecord(p.id);}catch(e){message("editStatus",errorMessage(e),true);}});
 async function checkout(target){if(!current||!target)return;const id=current.id;await api("records/"+id+"/checkout",{revision:current.revision,target});await selectRecord(id);}
@@ -157,7 +160,7 @@ listen("conformerForm","submit",async e=>{e.preventDefault();if(!current?.graph)
   const data=await job("records/"+id+"/conformers",{revision,seed:Number($("seed").value),count:Number($("count").value),force_field:$("forceField").value});
   if(epoch!==selectionEpoch||data.revision!==current.revision)return;displayConformer(data);message("conformerStatus","Generated "+data.actual+" of "+data.requested+" · ETKDGv3");
 }catch(err){if(epoch===selectionEpoch)message("conformerStatus",errorMessage(err),true);}});
-listen("conformerPicker","change",()=>{sceneIndex=Number($("conformerPicker").value);message("measurement","");drawViewer();});
+listen("conformerPicker","change",()=>{sceneIndex=Number($("conformerPicker").value);message("measurement","");$("alignmentView").replaceChildren();message("alignmentStatus","");drawViewer();});
 listen("rotate","click",()=>{yaw+=Math.PI/6;drawViewer();});
 listen("zoom","click",()=>{zoom=zoom>=1.8?1:zoom*1.2;drawViewer();});
 listen("resetCamera","click",()=>{yaw=0;pitch=.25;zoom=1;drawViewer();});
@@ -197,14 +200,14 @@ listen("makePlot","click",async()=>{
   link("plotLinks",r,"Download "+kind+" · "+r.sha.slice(0,10));
 });
 listen("pinCompare","click",()=>{if(!current?.graph)return;pinned={id:current.id,revision:current.revision,name:current.name};message("compareStatus","Pinned "+(current.name||current.id.slice(0,8)));});
-listen("compareNow","click",async()=>{if(!pinned||!current?.graph)return;const a=pinned,b={id:current.id,revision:current.revision};const x=await api("compare",{a:a.id,b:b.id,a_revision:a.revision,b_revision:b.revision});message("compareStatus","Exact Tanimoto "+x.similarity.toFixed(6)+" · "+x.intersection+"/"+x.union+" bits · "+(x.graph_equal?"same representation key":"different representation keys"));
+listen("compareNow","click",async()=>{if(!pinned||!current?.graph)return;const a=pinned,b={id:current.id,revision:current.revision},epoch=selectionEpoch;const x=await api("compare",{a:a.id,b:b.id,a_revision:a.revision,b_revision:b.revision});if(epoch!==selectionEpoch||pinned!==a)return;message("compareStatus","Exact Tanimoto "+x.similarity.toFixed(6)+" · "+x.intersection+"/"+x.union+" bits · "+(x.graph_equal?"same representation key":"different representation keys"));
   const out=$("comparison");out.replaceChildren();const images=node("div");images.className="comparison-images";for(const rec of [a,b]){const img=node("img");img.src=depictionUrl(rec,false);img.alt="Molecular representation";images.append(img);}out.append(images);
   const table=node("table");for(const d of x.descriptors){const tr=node("tr");tr.append(node("td",d.name),node("td",d.a??"—"),node("td",d.b??"—"),node("td",typeof d.difference==="number"?Number(d.difference.toFixed(4)):"—"));table.append(tr);}out.append(table);
 });
 listen("runForm","submit",async e=>{e.preventDefault();const operations=[];if($("doDescriptors").checked)operations.push({kind:"descriptors",profile:"basic_v1"});if($("doFingerprints").checked)operations.push({kind:"fingerprints",profile:"morgan_r2_2048_chiral"});if($("doConformers").checked)operations.push({kind:"conformers",count:2,force_field:"none",max_iterations:200});
-  const result=await api("runs",{schema_version:1,name:"Browser experiment",collection,operations,seed:Number($("runSeed").value),resources:{workers:1,timeout_seconds_per_item:Number($("runTimeout").value)},outputs:["csv","json","sdf","markdown"]});
+  const result=await api("runs",{schema_version:1,name:"Browser experiment",collection,operations,seed:Number($("runSeed").value),resources:{workers:Number($("runWorkers").value),timeout_seconds_per_item:Number($("runTimeout").value)},outputs:["csv","json","sdf","markdown"]});
   runId=result.run_id;await listRuns();if(!result.job_id){message("runStatus","Run saved but not queued; use CLI to start pending run.",true);return;}await pollRun(runId);});
-listen("runPicker","change",()=>{runId=$("runPicker").value;if(runId)return pollRun(runId);});
+listen("runPicker","change",()=>{runId=$("runPicker").value;if(runId)return pollRun(runId);runPoll++;message("runStatus","");});
 listen("cancelRun","click",async()=>{if(runId){await api("runs/"+runId+"/cancel",{});await pollRun(runId);}});
 listen("resumeRun","click",async()=>{if(runId){await api("runs/"+runId+"/resume",{});await pollRun(runId);}});
 listen("refreshRun","click",async()=>{await listRuns();if(runId)await pollRun(runId);});
@@ -222,5 +225,27 @@ listen("alignConformer","click",async()=>{
   if(conformer.revision!==pinnedConformer.revision)throw Error("Alignment requires the same graph revision");
   const c=conformer,ix=sceneIndex;
   const r=await api("align",{revision:c.revision,a_set:c.set_id,a_index:ix,b_set:pinnedConformer.set,b_index:pinnedConformer.index,subset:"heavy"});
-  if(conformer===c&&sceneIndex===ix)message("alignmentStatus","Proper-rotation RMSD "+r.rmsd.toFixed(5)+" Å · "+r.indices.length+" explicitly mapped heavy atoms (no symmetry permutation)");
+  if(conformer===c&&sceneIndex===ix){
+    message("alignmentStatus","Proper-rotation RMSD "+r.rmsd.toFixed(5)+" Å · "+r.indices.length+" explicitly mapped heavy atoms (no symmetry permutation)");
+    drawAlignment(r,c.elements,c.bonds);
+  }
 });
+
+function drawAlignment(fit,elements,bonds){
+  const w=640,h=380,t=themes[$("theme").value],both=[...fit.aligned_a,...fit.reference_b];
+  const center=[0,0,0];for(const v of both)for(let k=0;k<3;k++)center[k]+=v[k]/both.length;
+  const radius=Math.max(.5,...both.map(v=>Math.hypot(...v.map((a,i)=>a-center[i])))),scale=Math.min(w,h)*.34/radius;
+  const project=v=>[w/2+(v[0]-center[0])*scale,h/2-(v[1]-center[1])*scale];
+  const svg=svgEl("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":"Aligned computed conformer overlay, fixed orthographic XY projection"});
+  svg.append(svgEl("rect",{width:w,height:h,fill:t.background}));
+  for(const [coords,color] of [[fit.reference_b,t.foreground],[fit.aligned_a,t.accent]]){
+    const pts=coords.map(project);
+    for(const [a,b] of bonds)svg.append(svgEl("line",{x1:pts[a][0],y1:pts[a][1],x2:pts[b][0],y2:pts[b][1],stroke:color,"stroke-width":3,"stroke-opacity":.8}));
+    for(let i=0;i<pts.length;i++)svg.append(svgEl("circle",{cx:pts[i][0],cy:pts[i][1],r:elements[i]==="H"?4:7,fill:"none",stroke:color,"stroke-width":2}));
+  }
+  for(const [y,color,label] of [[24,t.foreground,"Pinned reference"],[44,t.accent,"Aligned comparison"]]){
+    svg.append(svgEl("line",{x1:20,y1:y-4,x2:45,y2:y-4,stroke:color,"stroke-width":4}));
+    const text=svgEl("text",{x:53,y,fill:t.foreground,"font-size":13});text.textContent=label;svg.append(text);
+  }
+  $("alignmentView").replaceChildren(svg);
+}

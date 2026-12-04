@@ -11,7 +11,8 @@ import urllib.request
 
 def main():
     if not sys.platform.startswith("linux"):raise RuntimeError("Linux namespace required")
-    assert set(os.listdir("/sys/class/net"))=={"lo"}
+    interfaces={name for _,name in socket.if_nameindex()}
+    assert interfaces=={"lo"}, f"Unexpected interfaces in current namespace: {interfaces}"
     # A non-loopback connection must fail in the isolated namespace.
     try:
         socket.create_connection(("192.0.2.1",443),timeout=1).close()
