@@ -121,6 +121,9 @@ def draw_2d(smiles: str, highlights: list[int] | None = None, width: int = 640, 
     options.setBackgroundColour(rgb(t["background"]))
     options.setSymbolColour(rgb(t["foreground"]))
     options.setLegendColour(rgb(t["foreground"]))
+    options.setAnnotationColour(rgb(t["foreground"]))
+    options.setAtomNoteColour(rgb(t["foreground"]))
+    options.setBondNoteColour(rgb(t["foreground"]))
     options.setHighlightColour(rgb(t["accent"]))
     options.setAtomPalette({i:rgb(t["elements"].get(Chem.GetPeriodicTable().GetElementSymbol(i),t["foreground"])) for i in range(1,119)})
     options.addAtomIndices=labels
