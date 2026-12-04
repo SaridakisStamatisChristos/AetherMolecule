@@ -403,22 +403,53 @@ class Project:
         return {"ok":True,"blobs_verified":len(rows)}
 
     def backup(self,destination):
+        """Copy a consistent SQLite snapshot and verify all immutable blobs before publication."""
+        import shutil
         dest=safe(Path(os.path.abspath(destination)))
         if dest.exists():
             raise DomainError("destination_exists","Backup destination must not exist")
-        dest.mkdir(parents=True)
-        (dest/"blobs").mkdir()
-        with closing(self.connect()) as src, closing(sqlite3.connect(dest/"project.sqlite")) as dst:
-            src.backup(dst)
-            rows=dst.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts UNION SELECT sha,size FROM render_artifacts").fetchall()
-        for sha,size in rows:
-            data=self.blob_path(sha).read_bytes()
-            if len(data)!=size or digest(data)!=sha:
-                raise DomainError("corrupt_blob","Backup source corrupt")
-            (dest/"blobs"/sha).write_bytes(data)
-        copied=Project(dest)
-        result=copied.verify()
-        return result
+        if dest==self.root or self.root in dest.parents:
+            raise DomainError("destination","Backup must be outside source project")
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        stage=Path(tempfile.mkdtemp(prefix=".amol-backup-",dir=safe(dest.parent)))
+        try:
+            (stage/"blobs").mkdir()
+            with closing(self.connect()) as src, closing(sqlite3.connect(stage/"project.sqlite")) as dst:
+                src.backup(dst)
+                rows=dst.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts UNION SELECT sha,size FROM render_artifacts").fetchall()
+            manifest=[]
+            for sha,size in sorted(rows):
+                data=self.blob_path(sha).read_bytes()
+                if len(data)!=size or digest(data)!=sha:
+                    raise DomainError("corrupt_blob","Backup source corrupt")
+                with (stage/"blobs"/sha).open("wb") as f:
+                    f.write(data);f.flush();os.fsync(f.fileno())
+                manifest.append({"sha":sha,"size":size})
+            copied=Project(stage)
+            result=copied.verify()
+            with (stage/"backup-manifest.json").open("w",encoding="utf-8") as f:
+                f.write(canonical_json({"schema_version":1,"blobs":manifest}))
+                f.flush();os.fsync(f.fileno())
+            if dest.exists():raise DomainError("destination_exists","Backup destination appeared during copy")
+            stage.rename(dest)
+            return result
+        finally:
+            if stage.exists():shutil.rmtree(stage)
+
+    @classmethod
+    def restore(cls,source,destination):
+        """Restore only to a new location; never mutate the original backup."""
+        src=cls(source)
+        manifest_path=safe(src.root/"backup-manifest.json")
+        if not manifest_path.is_file():
+            raise DomainError("backup_manifest","Backup manifest missing")
+        manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
+        with closing(src.connect()) as c:
+            rows=c.execute("SELECT sha,size FROM inputs UNION SELECT sha,size FROM artifacts UNION SELECT sha,size FROM render_artifacts").fetchall()
+        expected={"schema_version":1,"blobs":[{"sha":sha,"size":size} for sha,size in sorted(rows)]}
+        if manifest!=expected:raise DomainError("backup_manifest","Backup manifest differs from database references")
+        src.verify()
+        return src.backup(destination)
 
 def assert_toolkit(graph):
     def normal(v):

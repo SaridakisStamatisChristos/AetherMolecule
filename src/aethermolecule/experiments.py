@@ -1,6 +1,7 @@
-"""Typed, revision-snapshotted, serial experiment execution and content-addressed exports."""
+"""Typed, revision-snapshotted, bounded experiment execution and content-addressed exports."""
 from __future__ import annotations
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import csv
 import importlib.metadata as md
 import io
@@ -27,7 +28,7 @@ def normalize(spec):
     require(integer(spec["seed"],0,2**63-1),"Invalid seed")
     resources=spec["resources"]
     require(isinstance(resources,dict) and set(resources)=={"workers","timeout_seconds_per_item"},"Invalid resource fields")
-    require(resources["workers"]==1 and type(resources["workers"])==int,"This serial foundation supports one worker only")
+    require(integer(resources["workers"],1,2),"Workers must be one or two")
     require(integer(resources["timeout_seconds_per_item"],1,120),"Invalid worker timeout")
     require(isinstance(spec["outputs"],list) and 0<len(spec["outputs"])<=4 and all(isinstance(x,str) and x in {"csv","json","sdf","markdown"} for x in spec["outputs"]),"Unsupported outputs")
     require(len(set(spec["outputs"]))==len(spec["outputs"]),"Duplicate outputs")
@@ -126,9 +127,8 @@ class Runner:
             c.execute("UPDATE experiments SET state='RUNNING',token=?,attempt=attempt+1,cancel_requested=0 WHERE id=?",(token,rid))
         spec=frozen["spec"]
         stopped=lambda:self.stopped(rid,token)
-        for r in rows:
-            if r["status"]!="PENDING":continue
-            if stopped():break
+        def compute(r):
+            if stopped():return None
             start=time.monotonic()
             result={};status="SUCCEEDED"
             try:
@@ -148,14 +148,33 @@ class Runner:
                     result[kind]=chemistry(fn,timeout=remaining,cancel=stopped,**args)
                 result["smiles"]=smiles
             except DomainError as exc:
-                if exc.code=="cancelled" or stopped():break
+                if exc.code=="cancelled" or stopped():return None
                 status="FAILED";result={"error":{"code":exc.code,"message":str(exc)},"completed_operations":result}
-            # Publication authority is fenced by attempt token. Never publish an old worker's result.
-            with self.p.transaction() as c:
-                owner=c.execute("SELECT token,cancel_requested,state FROM experiments WHERE id=?",(rid,)).fetchone()
-                if owner[0]!=token or owner[1] or owner[2]!="RUNNING":break
-                c.execute("UPDATE run_records SET status=?,result=? WHERE run_id=? AND ordinal=? AND status='PENDING'",
-                          (status,canonical_json({"data":result,"duration_seconds":time.monotonic()-start}),rid,r["ordinal"]))
+            return status,canonical_json({"data":result,"duration_seconds":time.monotonic()-start})
+        # At most N outstanding subprocess operations. Only this coordinator publishes.
+        todo=iter(r for r in rows if r["status"]=="PENDING")
+        workers=spec["resources"]["workers"]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            active={}
+            def fill():
+                while len(active)<workers and not stopped():
+                    row=next(todo,None)
+                    if row is None:break
+                    active[pool.submit(compute,row)]=row
+            fill()
+            while active:
+                done,_=wait(active,timeout=.2,return_when=FIRST_COMPLETED)
+                for f in sorted(done,key=lambda f:active[f]["ordinal"]):
+                    row=active.pop(f)
+                    computed=f.result()
+                    if computed is None:continue
+                    status,payload=computed
+                    with self.p.transaction() as c:
+                        owner=c.execute("SELECT token,cancel_requested,state FROM experiments WHERE id=?",(rid,)).fetchone()
+                        if owner[0]!=token or owner[1] or owner[2]!="RUNNING":continue
+                        c.execute("UPDATE run_records SET status=?,result=? WHERE run_id=? AND ordinal=? AND status='PENDING'",
+                                  (status,payload,rid,row["ordinal"]))
+                fill()
         with self.p.transaction() as c:
             owner=c.execute("SELECT token,cancel_requested FROM experiments WHERE id=?",(rid,)).fetchone()
             if owner[0]==token:

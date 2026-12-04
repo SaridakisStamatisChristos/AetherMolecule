@@ -38,3 +38,18 @@ def test_bad_import_no_records(tmp_path):
     p=Project(tmp_path/"p",create=True)
     with pytest.raises(DomainError):p.import_bytes(b"foo,bar\n1,2","csv")
     assert p.list()==[]
+
+def test_backup_restore_and_failed_publication(tmp_path):
+    p=Project(tmp_path/"source",create=True)
+    r=p.import_bytes(b"CCO ethanol","smiles")
+    backup=tmp_path/"backup"
+    assert p.backup(backup)["ok"]
+    assert Project.restore(backup,tmp_path/"restored")["ok"]
+    assert Project(tmp_path/"restored").list()==p.list()
+    (backup/"backup-manifest.json").write_text('{"schema_version":1,"blobs":[]}')
+    with pytest.raises(DomainError):Project.restore(backup,tmp_path/"bad-restore")
+    assert not (tmp_path/"bad-restore").exists()
+    p.blob_path(r["sha256"]).write_bytes(b"corruption")
+    with pytest.raises(DomainError):p.backup(tmp_path/"bad-backup")
+    assert not (tmp_path/"bad-backup").exists()
+    assert not list(tmp_path.glob(".amol-backup-*"))

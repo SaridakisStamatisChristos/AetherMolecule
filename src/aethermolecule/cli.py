@@ -47,6 +47,8 @@ def main(argv=None):
         if name=="resume":q.add_argument("--recover",action="store_true")
         if name=="export":
             q.add_argument("--format",required=True);q.add_argument("--output")
+    restore=sub.add_parser("restore")
+    restore.add_argument("project");restore.add_argument("destination")
     try:
         a=p.parse_args(argv)
         c=a.command; code=0
@@ -68,6 +70,7 @@ def main(argv=None):
             elif c in ("descriptors","fingerprint"):result=db.cached(a.record,c)
             elif c=="similar":result=db.similarity(a.record,a.top,a.threshold)
             elif c=="backup":result=db.backup(a.destination)
+            elif c=="restore":result=Project.restore(a.project,a.destination)
             elif c=="analyze":result=db.analyze(a.collection,a.cutoff)
             elif c=="parent-view":
                 row=db.inspect(a.record);result=db.parent_view(a.record,row["revision"],a.fragment,a.commit)
