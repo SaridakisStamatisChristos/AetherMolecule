@@ -22,6 +22,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install .[test]
       - run: python scripts/a0_smoke.py evidence/a0
+        env:
+          AMOL_REQUIRE_HARD_MEMORY: '1'
       - run: python -m pytest -q --junitxml=evidence/junit.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -52,6 +54,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo --preserve-env=HOME,PATH unshare --net bash -c 'ip link set lo up; exec "$@"' bash "$(command -v python)" scripts/network_denied_smoke.py evidence/network-denied.json
+      - if: runner.os == 'Windows'
+        run: pwsh -File scripts/windows_network_denial.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -91,7 +95,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b
         with:
           python-version: '3.12'
-      - run: python -m pip install build==1.3.0
+      - run: python -m pip install -r requirements/dev.in
       - run: python scripts/offline_bundle.py evidence/package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

@@ -10,12 +10,18 @@ import time
 import urllib.request
 
 def main():
-    if not sys.platform.startswith("linux"):raise RuntimeError("Linux namespace required")
-    interfaces={name for _,name in socket.if_nameindex()}
-    assert interfaces=={"lo"}, f"Unexpected interfaces in current namespace: {interfaces}"
-    # A non-loopback connection must fail in the isolated namespace.
+    if sys.platform.startswith("linux"):
+        interfaces={name for _,name in socket.if_nameindex()}
+        assert interfaces=={"lo"}, f"Unexpected interfaces in current namespace: {interfaces}"
+        target="192.0.2.1";mode="loopback-only-network-namespace"
+    elif os.name=="nt":
+        target=os.environ["AMOL_DENIAL_TARGET"]
+        interfaces=set();mode="windows-program-firewall"
+        assert not target.startswith("127.")
+    else:raise RuntimeError("Unsupported network isolation platform")
+    # On Windows the wrapper establishes that this exact endpoint was reachable before applying rules.
     try:
-        socket.create_connection(("192.0.2.1",443),timeout=1).close()
+        socket.create_connection((target,443),timeout=3).close()
     except OSError as exc:denial=type(exc).__name__
     else:raise AssertionError("Unexpected external route")
     with tempfile.TemporaryDirectory(prefix="amol offline α ") as d:
@@ -54,6 +60,6 @@ def main():
             proc.terminate();proc.wait(timeout=15)
     out=Path(sys.argv[1] if len(sys.argv)>1 else "evidence/network-denied.json")
     out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text(json.dumps({"network_interfaces":["lo"],"external_connection_denied":denial,"installed_cli":True,"browser":True},indent=2),encoding="utf-8")
+    out.write_text(json.dumps({"mode":mode,"network_interfaces":sorted(interfaces),"target":target,"external_connection_denied":denial,"installed_cli":True,"browser":True},indent=2),encoding="utf-8")
 
 if __name__=="__main__":main()

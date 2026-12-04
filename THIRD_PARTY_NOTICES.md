@@ -7,3 +7,5 @@ Do not redistribute bundled wheels or optional encoders until platform-specific 
 
 ## Platform package inventory
 Each CI offline bundle now includes wheel-license-inventory.json, actual bundled notice bytes in notices/, and requirements.lock with exact wheel SHA256 values. Native binary names and dependency METADATA are recorded. Review coverage of each embedded native component before redistribution. Optional FFmpeg and Playwright Chromium are separately installed tools, not bundled runtime dependencies.
+
+The development bundle inventories the exact platform build/test/lint/browser-driver Python wheels and notices separately from the runtime wheelhouse. Chromium binaries are fetched by the operator/CI using Playwright and are not shipped in the runtime package. Review actual native-component notices before external redistribution; absence of a license text is a release blocker, not implicit permission.

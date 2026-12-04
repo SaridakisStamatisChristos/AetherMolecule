@@ -16,6 +16,7 @@ def run(*args,env=None):
     subprocess.run([str(x) for x in args],check=True,env=env)
 
 def wheel_inventory(wheelhouse,out):
+    out.mkdir(parents=True,exist_ok=True)
     notices=out/"notices";notices.mkdir()
     packages=[];locks=[]
     for wheel in sorted(wheelhouse.glob("*.whl")):
@@ -55,12 +56,16 @@ def main():
     out=Path(sys.argv[1] if len(sys.argv)>1 else "evidence/package").resolve()
     out.mkdir(parents=True,exist_ok=False)
     dist=out/"dist";wheelhouse=out/"wheelhouse";wheelhouse.mkdir()
-    run(sys.executable,"-m","build","--sdist","--wheel","--outdir",dist)
+    # The build environment is pinned and checked, with no isolated resolver.
+    run(sys.executable,"-m","build","--no-isolation","--sdist","--wheel","--outdir",dist)
     wheels=list(dist.glob("aethermolecule-*.whl"));assert len(wheels)==1
     run(sys.executable,"-m","pip","download","--only-binary=:all:","--dest",wheelhouse,
         "rdkit==2025.9.4","numpy==2.3.5","Pillow==12.3.0")
     shutil.copy2(wheels[0],wheelhouse/wheels[0].name)
     wheel_inventory(wheelhouse,out)
+    dev=out/"development";dev.mkdir();dev_wheels=dev/"wheelhouse";dev_wheels.mkdir()
+    run(sys.executable,"-m","pip","download","--only-binary=:all:","--dest",dev_wheels,"-r","requirements/dev.in")
+    wheel_inventory(dev_wheels,dev)
     entries=[]
     for p in sorted(x for x in out.rglob('*') if x.is_file()):
         assert p.is_file() and not p.is_symlink()
@@ -78,11 +83,14 @@ def main():
     env=dict(os.environ,PIP_NO_INDEX="1",PIP_DISABLE_PIP_VERSION_CHECK="1")
     run(py,"-m","pip","install","--no-index","--find-links",wheelhouse,"--require-hashes","-r",out/"requirements.lock",env=env)
     run(py,"-m","pip","check",env=env)
+    run(py,"-m","pip","install","--no-index","--find-links",dev_wheels,"--require-hashes","-r",dev/"requirements.lock",env=env)
+    run(py,"-m","pip","check",env=env)
+    run(py,"-m","build","--no-isolation","--wheel","--outdir",out.parent/"offline-rebuild",env=env)
     run(cli,"doctor",env=env)
     lab=out.parent/"offline-lab"
     run(cli,"init",lab,env=env)
     run(cli,"import",lab,Path("examples/intro/teaching.csv").resolve(),env=env)
     run(cli,"verify",lab,env=env)
-    (out/"install-result.json").write_text(json.dumps({"no_index":True,"require_hashes":True,"fresh_venv":True,"doctor":True,"import":True,"verify":True,"network_namespace_denial":False},indent=2),encoding="utf-8")
+    (out/"install-result.json").write_text(json.dumps({"no_index":True,"require_hashes":True,"fresh_venv":True,"dev_hash_locked":True,"offline_rebuild":True,"doctor":True,"import":True,"verify":True,"network_namespace_denial":False},indent=2),encoding="utf-8")
 
 if __name__=="__main__":main()
