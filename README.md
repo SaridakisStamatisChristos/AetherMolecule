@@ -8,6 +8,7 @@
   <img alt="Python 3.11 and 3.12" src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776ab">
   <img alt="Windows and Ubuntu" src="https://img.shields.io/badge/platform-Windows%20%7C%20Ubuntu-475569">
   <img alt="CPU only" src="https://img.shields.io/badge/core-CPU%20first-176e85">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-16865c"></a>
   <img alt="Offline ready" src="https://img.shields.io/badge/runtime-offline%20ready-16865c">
 </p>
 
@@ -346,7 +347,7 @@ The A–F engineering candidate is complete and verified in CI. The G–L expans
 
 ## License and acknowledgements
 
-Project license selection is pending. Repository visibility does not grant a redistribution license. See [third-party notices](THIRD_PARTY_NOTICES.md) and the platform bundle license inventories before distributing binaries.
+AetherMolecule's original project code and documentation are released under the [MIT License](LICENSE), permitting use, modification, redistribution and commercial use subject to retaining the copyright and license notices. The software is provided without warranty. Third-party dependencies and optional tools retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and the platform bundle license inventories before distributing binaries. MIT licensing of the project is not blanket redistribution clearance for third-party binary bundles.
 
 AetherMolecule relies on the RDKit, NumPy, Pillow, Python and Playwright ecosystems; FFmpeg is an optional separately installed tool.
 

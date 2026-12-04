@@ -1,5 +1,5 @@
 # A–F candidate acceptance ledger
-Version 1.0.0rc1 is the **owner-approved release candidate, merged into main**. No public release tag or redistribution license has been granted. Exact implementation head `3216fdbc728f1bdddf91cf2af4ace580c4aa3ee6` passed 14/14 final checks; merge commit `ec31c3a952ed398fbc6cd27d1aa68db169241eae` preserves that implementation.
+Version 1.0.0rc1 is the **owner-approved release candidate, merged into main**. The project is MIT-licensed; no public release tag has been created and third-party binary redistribution review remains outstanding. Exact implementation head `3216fdbc728f1bdddf91cf2af4ace580c4aa3ee6` passed 14/14 final checks; merge commit `ec31c3a952ed398fbc6cd27d1aa68db169241eae` preserves that implementation.
 
 | Stage | Implementation and evidence route |
 |---|---|
@@ -42,8 +42,8 @@ Version 1.0.0rc1 is the **owner-approved release candidate, merged into main**. 
 - Later runtime changes require their own exact-head checks. Physical reference hardware and public redistribution remain separate.
 
 ## Explicit external and residual limits
-- A public redistribution/license grant is not inferred. The owner must select the project license and review platform native-library obligations. Internal candidate package evidence is not legal clearance.
+- The owner delegated project license selection; MIT is now selected. Review platform native-library obligations before third-party binary redistribution. Internal candidate package evidence is not legal clearance.
 - F3's physical reference 4-core/8GB machine is not available in this hosted execution. The benchmark constrains CPU affinity and virtual address space, reports actual environment and target results; it does not claim measurement on the owner's physical machine. Individual process RSS is not aggregate machine RSS.
 - Windows firewall verification is program-scoped, not a system-wide sandbox. Strict memory support is verified in supported runners, not every possible Windows job policy. Optional symmetry-permuted alignment, full WebGL engine and G–L expansion are not part of this candidate's delivered scope; the specified CPU orthographic viewer remains authoritative.
 - Browser accessibility acceptance exercises labeled visible inputs, keyboard navigation and multiple viewports; no formal accessibility certification is claimed.
-- Candidate integration is complete. Public release/distribution remains gated by owner license choice and native-component obligations; physical reference acceptance remains outstanding. No public tag, sibling repository mutation, or G–L work.
+- Candidate integration is complete. Public release of binary bundles remains gated by native-component redistribution obligations; physical reference acceptance remains outstanding. No public tag, sibling repository mutation, or G–L work.

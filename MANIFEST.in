@@ -1,4 +1,4 @@
-include README.md THIRD_PARTY_NOTICES.md AGENTS.md CLAUDE.md
+include LICENSE README.md THIRD_PARTY_NOTICES.md AGENTS.md CLAUDE.md
 recursive-include docs *.md *.jsonl
 recursive-include scripts *.py *.sh *.ps1
 recursive-include examples *.csv *.json *.md
