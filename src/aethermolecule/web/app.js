@@ -122,12 +122,19 @@ function link(target,ref,label){
 async function listRuns(){
   const runs=await api("runs");$("runPicker").replaceChildren(option("","Select run"),...runs.map(r=>option(r.id,r.id.slice(0,8)+" · "+r.state)));if(runId)$("runPicker").value=runId;
 }
-async function pollRun(id){
+async function pollRun(id,jobId=null){
   const epoch=++runPoll;runId=id;
   for(let i=0;i<1800&&epoch===runPoll;i++){
     const r=await api("runs/"+id);if(epoch!==runPoll)return;
     message("runStatus",r.state+" · "+r.counts.SUCCEEDED+" succeeded / "+r.counts.FAILED+" failed / "+r.counts.PENDING+" pending");
-    if(!["PENDING","RUNNING"].includes(r.state)){await listRuns();return;}
+    if(jobId){
+      const queued=await api("jobs/"+jobId);if(epoch!==runPoll)return;
+      if(["FAILED","CANCELLED"].includes(queued.state)){message("runStatus",queued.error.message,true);await listRuns();return;}
+      if(queued.state==="SUCCEEDED"){
+        // The job has committed terminal state; read it afresh before ending.
+        jobId=null;continue;
+      }
+    }else if(!["PENDING","RUNNING"].includes(r.state)){await listRuns();return;}
     await sleep(500);
   }
 }
@@ -225,10 +232,10 @@ listen("compareNow","click",async()=>{if(!pinned||!current?.graph)return;const a
 });
 listen("runForm","submit",async e=>{e.preventDefault();const operations=[];if($("doDescriptors").checked)operations.push({kind:"descriptors",profile:"basic_v1"});if($("doFingerprints").checked)operations.push({kind:"fingerprints",profile:"morgan_r2_2048_chiral"});if($("doConformers").checked)operations.push({kind:"conformers",count:2,force_field:"none",max_iterations:200});
   const result=await api("runs",{schema_version:1,name:"Browser experiment",collection,operations,seed:Number($("runSeed").value),resources:{workers:Number($("runWorkers").value),timeout_seconds_per_item:Number($("runTimeout").value)},outputs:["csv","json","sdf","markdown"]});
-  runId=result.run_id;await listRuns();if(!result.job_id){message("runStatus","Run saved but not queued; select Resume to start the pending run.",true);return;}await pollRun(runId);});
+  runId=result.run_id;await listRuns();if(!result.job_id){message("runStatus","Run saved but not queued; select Resume to start the pending run.",true);return;}await pollRun(runId,result.job_id);});
 listen("runPicker","change",()=>{runId=$("runPicker").value;if(runId)return pollRun(runId);runPoll++;message("runStatus","");});
 listen("cancelRun","click",async()=>{if(runId){await api("runs/"+runId+"/cancel",{});await pollRun(runId);}});
-listen("resumeRun","click",async()=>{if(runId){await api("runs/"+runId+"/resume",{});await pollRun(runId);}});
+listen("resumeRun","click",async()=>{if(runId){const id=runId;const result=await api("runs/"+id+"/resume",{});if(runId===id)await pollRun(id,result.job_id);}});
 listen("refreshRun","click",async()=>{await listRuns();if(runId)await pollRun(runId);});
 listen("exportRun","click",async()=>{if(!runId)throw Error("Select a saved run");const ref=await job("runs/"+runId+"/export",{format:$("reportFormat").value});link("reports",ref,"Download "+ref.format+" report · "+ref.sha.slice(0,10));message("globalStatus","Report stored with content hash");});
 start().catch(e=>message("globalStatus",errorMessage(e),true));
