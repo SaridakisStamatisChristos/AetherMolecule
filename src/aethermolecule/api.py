@@ -235,6 +235,14 @@ class Handler(BaseHTTPRequestHandler):
             fields(obj,["query","collection"],["limit","offset","chiral","max_matches"])
             return self.send_json(j.submit(lambda:p.substructure_page(obj["query"],obj["collection"],obj.get("limit",100),
                 obj.get("offset",0),obj.get("chiral",True),obj.get("max_matches",100))),202)
+        if path==["figure"]:
+            fields(obj,["panels"],["format","theme","width","height"])
+            from .figures import composition
+            return self.send_json(j.submit(lambda:composition(p,obj["panels"],obj.get("format","svg"),obj.get("theme","laboratory"),obj.get("width",1200),obj.get("height",600))),202)
+        if path==["plot"]:
+            fields(obj,["collection","kind","x"],["y","format","theme","width","height"])
+            from .figures import plot
+            return self.send_json(j.submit(lambda:plot(p,obj["collection"],obj["kind"],obj["x"],obj.get("y"),obj.get("format","svg"),obj.get("theme","laboratory"),obj.get("width",960),obj.get("height",540))),202)
         if path==["analyze"]:
             fields(obj,["collection"],["cutoff","max_rows"])
             return self.send_json(j.submit(lambda:p.analyze(obj["collection"],obj.get("cutoff","1/2"),obj.get("max_rows",200))),202)

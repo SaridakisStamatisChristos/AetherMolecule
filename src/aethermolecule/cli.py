@@ -47,6 +47,10 @@ def main(argv=None):
         if name=="resume":q.add_argument("--recover",action="store_true")
         if name=="export":
             q.add_argument("--format",required=True);q.add_argument("--output")
+    figure=sub.add_parser("figure");figure.add_argument("project");figure.add_argument("config");figure.add_argument("--output",required=True)
+    plot=sub.add_parser("plot");plot.add_argument("project");plot.add_argument("--collection",default="default")
+    plot.add_argument("--kind",choices=["histogram","scatter","correlation"],required=True);plot.add_argument("--x",required=True);plot.add_argument("--y")
+    plot.add_argument("--format",choices=["svg","png"],default="svg");plot.add_argument("--theme",default="laboratory");plot.add_argument("--output",required=True)
     align=sub.add_parser("align")
     align.add_argument("project");align.add_argument("revision");align.add_argument("a_set");align.add_argument("b_set")
     align.add_argument("--a-index",type=int,default=0);align.add_argument("--b-index",type=int,default=0);align.add_argument("--subset",choices=["heavy","all"],default="heavy")
@@ -74,6 +78,18 @@ def main(argv=None):
             elif c=="similar":result=db.similarity(a.record,a.top,a.threshold,a.collection,a.offset)
             elif c=="backup":result=db.backup(a.destination)
             elif c=="restore":result=Project.restore(a.project,a.destination)
+            elif c in {"figure","plot"}:
+                from .figures import composition,plot
+                if c=="figure":
+                    with open(a.config,"rb") as f:raw=f.read(1024*1024+1)
+                    if len(raw)>1024*1024:raise DomainError("limit","Figure config too large")
+                    spec=json.loads(raw)
+                    if not isinstance(spec,dict) or not {"panels"}<=set(spec)<={"panels","fmt","theme","width","height"}:
+                        raise DomainError("figure","Invalid figure config")
+                    result=composition(db,**spec)
+                else:result=plot(db,a.collection,a.kind,a.x,a.y,a.format,a.theme)
+                _,data=db.artifact(result["id"])
+                with open(a.output,"xb") as f:f.write(data)
             elif c=="align":result=compare_conformers(db,a.revision,a.a_set,a.a_index,a.b_set,a.b_index,a.subset)
             elif c=="analyze":result=db.analyze(a.collection,a.cutoff)
             elif c=="parent-view":

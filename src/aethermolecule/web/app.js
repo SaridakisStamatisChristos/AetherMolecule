@@ -168,9 +168,34 @@ $("viewer").addEventListener("pointerup",()=>drag=null);$("viewer").addEventList
 listen("measure","click",async()=>{if(!conformer)return;const c=conformer,ix=sceneIndex;const r=await api("measure",{revision:c.revision,set_id:c.set_id,index:ix,a:Number($("measureA").value),b:Number($("measureB").value)});if(conformer===c&&sceneIndex===ix)message("measurement",r.distance.toFixed(5)+" Å");});
 listen("render","click",async()=>{if(!current?.graph)return;const b={revision:current.revision,format:$("graphicFormat").value,theme:$("theme").value,width:960,height:540,labels:$("atomLabels").checked};if($("use3d").checked){if(!conformer)throw Error("Generate conformers first");b.set_id=conformer.set_id;b.index=sceneIndex;}
   message("globalStatus","Rendering scientific artifact…");const ref=await job("records/"+current.id+"/render",b);link("graphics",ref,"Download "+ref.format+" · "+ref.sha.slice(0,10));message("globalStatus","Artifact verified and stored");});
-listen("smartsForm","submit",async e=>{e.preventDefault();message("searchStatus","Searching…");const r=await job("substructure",{query:$("smarts").value,collection,chiral:$("chiral").checked,limit:100});const out=$("searchResults");out.replaceChildren();let count=0,errors=0;
-  for(const x of r.items){if(x.error){errors++;continue;}if(x.matches.length){count++;const b=node("button",x.record.slice(0,8)+" · "+x.matches.length+" matches"+(x.complete?"":" (limited)"));b.type="button";b.addEventListener("click",async()=>{const rec=await api("records/"+x.record);if(rec.revision!==x.revision){message("searchStatus","Result revision is stale; repeat search.",true);return;}await selectRecord(x.record,x.matches[0]);});out.append(b);}}
-  message("searchStatus",count+" matching records · "+errors+" errors"+(r.complete?"":" · search limited to first 100 records"));});
+let searchCursor=null,searchEpoch=0;
+async function searchPage(spec){
+  const epoch=++searchEpoch;$("nextSearch").disabled=true;
+  message("searchStatus","Searching…");
+  const r=await job("substructure",spec);
+  if(epoch!==searchEpoch||collection!==spec.collection)return;
+  const out=$("searchResults");out.replaceChildren();let count=0,errors=0,truncated=0;
+  for(const x of r.items){
+    if(x.error){errors++;continue;}
+    if(!x.complete)truncated++;
+    if(x.matches.length){count++;const b=node("button",x.record.slice(0,8)+" · "+x.matches.length+" matches"+(x.complete?"":" (limited)"));
+      b.type="button";b.addEventListener("click",async()=>{const rec=await api("records/"+x.record);if(rec.revision!==x.revision){message("searchStatus","Result revision is stale; repeat search.",true);return;}await selectRecord(x.record,x.matches[0]);});out.append(b);}
+  }
+  searchCursor=r.next_offset===null?null:{...spec,offset:r.next_offset};$("nextSearch").disabled=!searchCursor;
+  message("searchStatus",count+" matching records · "+errors+" errors · "+truncated+" capped · page "+(r.offset+1)+"–"+(r.offset+r.items.length)+" / "+r.total);
+}
+listen("smartsForm","submit",async e=>{e.preventDefault();await searchPage({query:$("smarts").value,collection,chiral:$("chiral").checked,limit:100,offset:0});});
+listen("nextSearch","click",async()=>{if(searchCursor&&searchCursor.collection===collection)await searchPage(searchCursor);});
+listen("compose","click",async()=>{
+  if(!pinned||!current?.graph)throw Error("Pin a record and select another");
+  const r=await job("figure",{panels:[{record:pinned.id,revision:pinned.revision},{record:current.id,revision:current.revision}],format:$("figureFormat").value,theme:$("theme").value});
+  link("figureLinks",r,"Download comparison figure · "+r.sha.slice(0,10));
+});
+listen("makePlot","click",async()=>{
+  const kind=$("plotKind").value;
+  const r=await job("plot",{collection,kind,x:$("plotX").value,...(kind==="histogram"?{}:{y:$("plotY").value}),format:$("figureFormat").value,theme:$("theme").value});
+  link("plotLinks",r,"Download "+kind+" · "+r.sha.slice(0,10));
+});
 listen("pinCompare","click",()=>{if(!current?.graph)return;pinned={id:current.id,revision:current.revision,name:current.name};message("compareStatus","Pinned "+(current.name||current.id.slice(0,8)));});
 listen("compareNow","click",async()=>{if(!pinned||!current?.graph)return;const a=pinned,b={id:current.id,revision:current.revision};const x=await api("compare",{a:a.id,b:b.id,a_revision:a.revision,b_revision:b.revision});message("compareStatus","Exact Tanimoto "+x.similarity.toFixed(6)+" · "+x.intersection+"/"+x.union+" bits · "+(x.graph_equal?"same representation key":"different representation keys"));
   const out=$("comparison");out.replaceChildren();const images=node("div");images.className="comparison-images";for(const rec of [a,b]){const img=node("img");img.src=depictionUrl(rec,false);img.alt="Molecular representation";images.append(img);}out.append(images);
