@@ -106,7 +106,7 @@ def test_local_browser(tmp_path):
             expect(page.locator("#plotLinks a")).to_be_visible(timeout=60000)
             with page.expect_download() as download:page.locator("#plotLinks a").click()
             download.value.save_as(evidence/"histogram.png")
-            assert (evidence/"histogram.png").read_bytes().startswith(b"\\x89PNG")
+            assert (evidence/"histogram.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
             for width,height in [(1024,768),(1920,1080)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
