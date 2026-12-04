@@ -36,7 +36,7 @@ def parse(text: str, fmt: str = "smiles"):
 
 def identity(text: str, fmt: str = "smiles", policy: str = POLICY) -> dict:
     m = parse(text, fmt)
-    if policy != POLICY:
+    if policy not in {POLICY,"explicit_parent_view:v1"}:
         raise DomainError("policy", "Unknown identity policy")
     # Explicit H atoms and atom-map numbers are retained as representation features.
     s = Chem.MolToSmiles(m, canonical=True, isomericSmiles=True)
@@ -230,6 +230,7 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
     rows = []
     for cid in ids:
         code, energy = None, None
+        initial=h.GetConformer(cid).GetPositions().tolist()
         if force_field != "none":
             if force_field == "UFF":
                 ff = AllChem.UFFGetMoleculeForceField(h, confId=cid)
@@ -244,6 +245,7 @@ def conformers(smiles: str, revision: str, root_seed: int, count: int = 4,
         cd = digest(canonical_json(coords).encode())
         rows.append(dict(id=digest(canonical_json([revision, seed, int(cid), cd, force_field]).encode()),
                          revision=revision, coordinates=coords, coordinate_digest=cd, unit="angstrom",
+                         initial_coordinates=initial, initial_coordinate_digest=digest(canonical_json(initial).encode()),
                          force_field=force_field, energy=energy, energy_unit="kcal/mol" if energy is not None else None,
                          convergence=code, status="unoptimized" if code is None else ("converged" if code==0 else "nonconverged")))
     return dict(revision=revision, version=VERSION, method="ETKDGv3", seed=seed, root_seed=root_seed,
@@ -276,3 +278,28 @@ def validate_query(query: str) -> dict:
     if q is None or not 1<=q.GetNumAtoms()<=128:
         raise DomainError("invalid_query","Invalid or excessive SMARTS")
     return {"valid":True,"atoms":q.GetNumAtoms(),"version":VERSION}
+
+def parent_view(smiles: str, fragment: int) -> dict:
+    m=parse(smiles);mapping=[]
+    parts=Chem.GetMolFrags(m,asMols=True,sanitizeFrags=True,fragsMolAtomMapping=mapping)
+    if type(fragment)!=int or not 0<=fragment<len(parts):
+        raise DomainError("fragment","Unknown explicit fragment index")
+    s=Chem.MolToSmiles(parts[fragment],canonical=True,isomericSmiles=True)
+    return {"graph":identity(s,policy="explicit_parent_view:v1"),"transformation":{"kind":"explicit_fragment_selection","selected":fragment,
+            "fragments":[Chem.MolToSmiles(p,canonical=True,isomericSmiles=True) for p in parts],"selected_source_indices":list(mapping[fragment]),
+            "source_graph":identity(smiles)["graph_key"],"neutralized":False,"stereo_removed_by_policy":False}}
+
+def batch_items(operation: str, items: list[dict]) -> list[dict]:
+    allowed={"identity":identity,"descriptors":descriptor_values,"fingerprint":fingerprint}
+    if operation not in allowed or not isinstance(items,list) or not 1<=len(items)<=64:
+        raise DomainError("batch","Unsupported bounded batch")
+    result=[]
+    for args in items:
+        try:
+            if not isinstance(args,dict):raise DomainError("batch","Invalid item")
+            result.append({"ok":True,"result":allowed[operation](**args)})
+        except DomainError as exc:
+            result.append({"ok":False,"code":exc.code,"message":str(exc)})
+        except (RuntimeError,ValueError,TypeError,OverflowError):
+            result.append({"ok":False,"code":"operation_error","message":"Chemistry operation failed"})
+    return result

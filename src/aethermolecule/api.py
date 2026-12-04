@@ -109,8 +109,9 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self,value,status=200):
         self.send_data(canonical_json(value).encode(),status=status)
     def guard(self,mutation=False):
-        if self.headers.get("Host")!=self.server.origin.removeprefix("http://"):
+        if len(self.headers.get_all("Host",[]))!=1 or self.headers.get("Host")!=self.server.origin.removeprefix("http://"):
             raise DomainError("host","Unexpected Host")
+        if len(self.headers.get_all("Origin",[]))>1:raise DomainError("origin","Duplicate Origin")
         origin=self.headers.get("Origin")
         if origin is not None and origin!=self.server.origin:
             raise DomainError("origin","Unexpected Origin")
@@ -122,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type","").split(";")[0].strip()!="application/json":
                 raise DomainError("request","JSON content type required")
     def body(self):
+        if len(self.headers.get_all("Content-Length",[]))!=1:raise DomainError("request","Single Content-Length required")
         try:n=int(self.headers.get("Content-Length",""))
         except ValueError as exc:raise DomainError("request","Content-Length required") from exc
         if not 0<n<=MAX_BODY:raise DomainError("limit","Request body size outside limits")
@@ -132,6 +134,7 @@ class Handler(BaseHTTPRequestHandler):
     def route(self,mutation):
         self.guard(mutation)
         parsed=urlsplit(self.path)
+        if parsed.scheme or parsed.netloc:raise DomainError("request","Absolute request targets are not accepted")
         if len(parsed.path)>512 or len(parsed.query)>8192:raise DomainError("limit","Request URL too long")
         if not mutation and parsed.path in {"/","/app.js","/style.css"}:
             f={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8")}[parsed.path]
@@ -192,6 +195,10 @@ class Handler(BaseHTTPRequestHandler):
                 fields(obj,["revision","operations"])
                 fn=p.preview_edit if action=="edit-preview" else p.edit_operations
                 return self.send_json(fn(rid,id_value(obj["revision"]),obj["operations"]))
+            if action=="parent-view":
+                fields(obj,["revision","fragment"],["commit"])
+                if type(obj.get("commit",False))!=bool:raise DomainError("request","Commit flag must be boolean")
+                return self.send_json(p.parent_view(rid,id_value(obj["revision"]),obj["fragment"],obj.get("commit",False)))
             if action=="checkout":
                 fields(obj,["revision","target"])
                 return self.send_json(p.checkout_revision(rid,id_value(obj["revision"]),id_value(obj["target"])))
@@ -236,6 +243,9 @@ class Handler(BaseHTTPRequestHandler):
                     matches.append({"record":x["id"],"revision":rec["revision"],**result})
                 return {"items":matches,"complete":page["total"]<=limit,"searched":len(matches),"total":page["total"]}
             return self.send_json(j.submit(search),202)
+        if path==["analyze"]:
+            fields(obj,["collection"],["cutoff","max_rows"])
+            return self.send_json(j.submit(lambda:p.analyze(obj["collection"],obj.get("cutoff","1/2"),obj.get("max_rows",200))),202)
         if path==["similarity"]:
             fields(obj,["record","collection"],["top","threshold"])
             return self.send_json(j.submit(lambda:p.similarity(id_value(obj["record"]),obj.get("top",20),obj.get("threshold","0"),obj["collection"])),202)

@@ -2,7 +2,10 @@
 from __future__ import annotations
 import csv
 import io
+import itertools
 import json
+import time
+import importlib.metadata as md
 import os
 import re
 import sqlite3
@@ -12,8 +15,8 @@ import uuid
 from contextlib import contextmanager, closing
 from pathlib import Path
 from .domain import DomainError, MAX_INPUT, MAX_RECORDS, canonical_json, digest, Fingerprint
-from .services import chemistry
-from .analytics import exact_search
+from .services import chemistry,batch_chemistry
+from .analytics import exact_search,collection_analysis
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
@@ -114,33 +117,38 @@ class Project:
             raise DomainError("empty","Empty import")
         if len(name)>1024:
             raise DomainError("limit","Input label too long")
-        items=list(read_records(data,fmt,column))
-        if not items:
-            raise DomainError("empty","No import records")
-        if len(items)>MAX_RECORDS:
-            raise DomainError("limit","Too many records")
-        with closing(self.connect()) as c:
+        # First pass validates complete source syntax and hard record cap before committing any rows.
+        total=0
+        for _ in read_records(data,fmt,column):
+            total+=1
+            if total>MAX_RECORDS:raise DomainError("limit","Too many records")
+        if not total:raise DomainError("empty","No import records")
+        sha=self.put_blob(data);source=new_id();results=[];valid=0;ordinal=0;deadline=time.monotonic()+900
+        iterator=iter(read_records(data,fmt,column))
+        with self.transaction() as c:
             if not c.execute("SELECT 1 FROM collections WHERE id=?",(collection,)).fetchone():
                 raise DomainError("collection","Unknown collection")
-        sha=self.put_blob(data); source=new_id(); results=[]
-        for ordinal,(label,original,meta,parsefmt) in enumerate(items,1):
-            record=new_id(); rev=None; graph=None; error=None
-            try:
-                graph=chemistry("identity",text=original,fmt=parsefmt)
-                rev=new_id()
-            except DomainError as exc:
-                error={"code":exc.code,"message":str(exc)}
-            results.append((record,ordinal,label,original,meta,rev,graph,error))
-        with self.transaction() as c:
             c.execute("INSERT INTO inputs VALUES(?,?,?,?,?)",(source,sha,len(data),name,fmt))
-            for record,ordinal,label,original,meta,rev,graph,error in results:
-                c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?,NULL)",(record,source,ordinal,label,original,canonical_json(meta),canonical_json(error) if error else None))
-                if rev:
-                    c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)",(rev,record,None,graph["graph_key"],canonical_json(graph)))
-                    c.execute("UPDATE records SET current_revision=? WHERE id=?",(rev,record))
-                c.execute("INSERT INTO collection_memberships VALUES(?,?)",(collection,record))
-        return {"input":source,"sha256":sha,"total":len(results),"valid":sum(r[5] is not None for r in results),
-                "invalid":sum(r[5] is None for r in results),"records":[{"id":r[0],"ordinal":r[1],"revision":r[5],"error":r[7]} for r in results]}
+            while True:
+                chunk=list(itertools.islice(iterator,64))
+                if not chunk:break
+                if time.monotonic()>deadline:raise DomainError("timeout","Import exceeded 900-second transaction budget")
+                args=[{"text":r[1],"fmt":r[3]} for r in chunk]
+                output=batch_chemistry("identity",args,timeout=15)
+                for (label,original,meta,_),item in zip(chunk,output):
+                    ordinal+=1;record=new_id();rev=None;error=None
+                    if meta.get("malformed") or meta.get("unterminated"):
+                        item={"ok":False,"code":"malformed_record","message":"Malformed or unterminated source record"}
+                    if item["ok"]:
+                        graph=item["result"];rev=new_id();valid+=1
+                    else:error={"code":item["code"],"message":item["message"]}
+                    c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?,NULL)",(record,source,ordinal,label,original,canonical_json(meta),canonical_json(error) if error else None))
+                    if rev:
+                        c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)",(rev,record,None,graph["graph_key"],canonical_json(graph)))
+                        c.execute("UPDATE records SET current_revision=? WHERE id=?",(rev,record))
+                    c.execute("INSERT INTO collection_memberships VALUES(?,?)",(collection,record))
+                    results.append({"id":record,"ordinal":ordinal,"revision":rev,"error":error})
+        return {"input":source,"sha256":sha,"total":total,"valid":valid,"invalid":total-valid,"records":results}
 
     def import_file(self,path,fmt="auto",column="smiles",collection="default"):
         path=Path(path)
@@ -282,11 +290,30 @@ class Project:
             return result
 
     def edit(self,record,expected_revision,smiles):
-        graph=chemistry("identity",text=smiles); rid=new_id()
+        before=self.inspect(record,expected_revision)
+        if not before["graph"]:raise DomainError("invalid_graph","No graph for editing")
+        graph=chemistry("identity",text=smiles,policy=before["graph"]["policy"]); rid=new_id()
         with self.transaction() as c:
             r=c.execute("SELECT current_revision FROM records WHERE id=?",(record,)).fetchone()
             if r is None or r[0]!=expected_revision or expected_revision is None:
                 raise DomainError("stale_revision","Revision changed or missing")
+            c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)",(rid,record,expected_revision,graph["graph_key"],canonical_json(graph)))
+            c.execute("UPDATE records SET current_revision=? WHERE id=?",(rid,record))
+        return self.inspect(record,rid)
+
+    def parent_view(self,record,expected_revision,fragment,commit=False):
+        before=self.inspect(record)
+        if before["revision"]!=expected_revision or not before["graph"]:
+            raise DomainError("stale_revision","Revision changed or missing")
+        preview=chemistry("parent_view",smiles=before["graph"]["smiles"],fragment=fragment)
+        preview["transformation"]["source_graph"]=before["graph"]["graph_key"]
+        preview["transformation"]["source_revision"]=expected_revision
+        if not commit:return preview
+        graph=preview["graph"];graph["normalization_history"]=[*before["graph"].get("normalization_history",[]),preview["transformation"]]
+        rid=new_id()
+        with self.transaction() as c:
+            row=c.execute("SELECT current_revision FROM records WHERE id=?",(record,)).fetchone()
+            if row is None or row[0]!=expected_revision:raise DomainError("stale_revision","Revision changed")
             c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)",(rid,record,expected_revision,graph["graph_key"],canonical_json(graph)))
             c.execute("UPDATE records SET current_revision=? WHERE id=?",(rid,record))
         return self.inspect(record,rid)
@@ -310,6 +337,7 @@ class Project:
             hit=c.execute(f"SELECT result FROM {table} WHERE revision=?",(rid,)).fetchone()
         if hit:
             return json.loads(hit[0])
+        assert_toolkit(row["graph"])
         args={"smiles":row["graph"]["smiles"]}
         if kind=="descriptors": args["revision"]=rid
         result=chemistry(op,**args)
@@ -317,14 +345,49 @@ class Project:
             c.execute(f"INSERT OR IGNORE INTO {table} VALUES(?,?)",(rid,canonical_json(result)))
         return result
 
-    def similarity(self,record,top=20,threshold="0",collection="default"):
-        q=self.cached(record,"fingerprint")
+    def analytics_snapshot(self,collection="default",descriptors=False,max_rows=100000):
         with closing(self.connect()) as c:
-            rows=c.execute("""SELECT r.id,r.current_revision FROM records r JOIN collection_memberships m
-                           ON r.id=m.record_id WHERE m.collection_id=? AND r.current_revision IS NOT NULL ORDER BY r.id""",(collection,)).fetchall()
-        def fp(d): return Fingerprint(d["profile"],d["version"],d["hex_bits"])
-        data=[(r[0],r[1],fp(self.cached(r[0],"fingerprint",r[1]))) for r in rows]
-        return exact_search(fp(q),data,threshold,top)
+            c.execute("BEGIN")
+            rows=c.execute("""SELECT r.id,r.current_revision,v.graph_json,f.result AS fp,d.result AS desc
+                FROM records r JOIN collection_memberships m ON m.record_id=r.id
+                LEFT JOIN revisions v ON v.id=r.current_revision LEFT JOIN fingerprints f ON f.revision=r.current_revision
+                LEFT JOIN descriptor_values d ON d.revision=r.current_revision
+                WHERE m.collection_id=? ORDER BY r.id LIMIT ?""",(collection,max_rows+1)).fetchall()
+        if len(rows)>max_rows:raise DomainError("limit","Collection exceeds analysis budget")
+        data=[];invalid=0
+        for r in rows:
+            if not r["current_revision"]:invalid+=1;continue
+            data.append({"record":r["id"],"revision":r["current_revision"],"graph":json.loads(r["graph_json"]),
+                         "fingerprint":json.loads(r["fp"]) if r["fp"] else None,
+                         "descriptors":json.loads(r["desc"]) if r["desc"] else None})
+        for kind,table,op in [("fingerprint","fingerprints","fingerprint"),("descriptors","descriptor_values","descriptors")]:
+            if kind=="descriptors" and not descriptors:continue
+            missing=[x for x in data if x[kind] is None]
+            for first in range(0,len(missing),64):
+                chunk=missing[first:first+64];args=[]
+                for x in chunk:
+                    assert_toolkit(x["graph"])
+                    a={"smiles":x["graph"]["smiles"]}
+                    if kind=="descriptors":a["revision"]=x["revision"]
+                    args.append(a)
+                results=batch_chemistry(op,args)
+                with self.transaction() as c:
+                    for x,r in zip(chunk,results):
+                        if not r["ok"]:raise DomainError(r["code"],r["message"])
+                        x[kind]=r["result"]
+                        c.execute(f"INSERT OR IGNORE INTO {table} VALUES(?,?)",(x["revision"],canonical_json(x[kind])))
+        return data,invalid
+
+    def similarity(self,record,top=20,threshold="0",collection="default",offset=0):
+        q=self.cached(record,"fingerprint")
+        data,_=self.analytics_snapshot(collection)
+        def fp(d):return Fingerprint(d["profile"],d["version"],d["hex_bits"])
+        return exact_search(fp(q),[(x["record"],x["revision"],fp(x["fingerprint"])) for x in data],threshold,top,offset)
+
+    def analyze(self,collection="default",cutoff="1/2",max_rows=2000):
+        if type(max_rows)!=int or not 1<=max_rows<=2000:raise DomainError("limit","Exact matrix cap is 2000")
+        data,invalid=self.analytics_snapshot(collection,descriptors=True,max_rows=max_rows)
+        return collection_analysis(data,invalid,cutoff)
 
     def verify(self):
         with closing(self.connect()) as c:
@@ -355,49 +418,60 @@ class Project:
         result=copied.verify()
         return result
 
+def assert_toolkit(graph):
+    def normal(v):
+        try:return tuple(int(x) for x in v.split("."))
+        except ValueError:return (v,)
+    if normal(graph["rdkit"])!=normal(md.version("rdkit")):
+        raise DomainError("incompatible_environment","Graph was created by another RDKit version")
+
 def read_records(data,fmt,column):
-    try:
-        text=data.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise DomainError("encoding","Input is not UTF-8") from exc
+    try:text=data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:raise DomainError("encoding","Input is not UTF-8") from exc
+    bom=3 if data.startswith(b"\xef\xbb\xbf") else 0
+    stream=io.StringIO(text,newline="")
     if fmt=="csv":
-        reader=csv.DictReader(io.StringIO(text,newline=""),strict=True)
+        reader=csv.DictReader(stream,strict=True)
         try:
             if not reader.fieldnames or column not in reader.fieldnames or len(set(reader.fieldnames))!=len(reader.fieldnames):
                 raise DomainError("csv_header","Missing molecule column or duplicate headers")
+            cursor=stream.tell();byte_cursor=bom+len(text[:cursor].encode());line=reader.line_num+1
             for i,row in enumerate(reader):
-                if i>=MAX_RECORDS:
-                    raise DomainError("limit","Too many records")
+                if i>=MAX_RECORDS:raise DomainError("limit","Too many records")
+                new=stream.tell();end=byte_cursor+len(text[cursor:new].encode())
+                meta={"line":line,"end_line":reader.line_num,"byte_start":byte_cursor,"byte_end":end,"fields":row_to_json(row)}
                 if None in row or any(v is None for v in row.values()):
-                    yield "", "", {"line":reader.line_num,"fields":row_to_json(row),"malformed":True}, "smiles"
-                else:
-                    yield row.get("name",""),row[column],{"line":reader.line_num,"fields":row},"smiles"
-        except csv.Error as exc:
-            raise DomainError("csv_syntax","Malformed CSV") from exc
+                    meta["malformed"]=True;yield "","",meta,"smiles"
+                else:yield row.get("name",""),row[column],meta,"smiles"
+                cursor=new;byte_cursor=end;line=reader.line_num+1
+        except csv.Error as exc:raise DomainError("csv_syntax","Malformed CSV") from exc
     elif fmt=="smiles":
-        for i,line in enumerate(text.splitlines(),1):
-            if not line.strip(): continue
-            fields=line.strip().split(maxsplit=1)
-            yield fields[1] if len(fields)>1 else "",fields[0],{"line":i,"original_line":line},"smiles"
+        cursor=bom
+        for i,line in enumerate(stream,1):
+            end=cursor+len(line.encode())
+            if line.strip():
+                parts=line.strip().split(maxsplit=1)
+                yield parts[1] if len(parts)>1 else "",parts[0],{"line":i,"byte_start":cursor,"byte_end":end,"original_line":line},"smiles"
+            cursor=end
     elif fmt=="mol":
-        yield text.splitlines()[0] if text.splitlines() else "",text,{"line":1},"mol"
+        yield text.splitlines()[0] if text.splitlines() else "",text,{"line":1,"byte_start":bom,"byte_end":len(data)},"mol"
     elif fmt=="sdf":
-        lines=[]; start=1
-        for i,line in enumerate(text.splitlines(keepends=True),1):
+        lines=[];start=1;cursor=bom;start_byte=bom
+        for i,line in enumerate(stream,1):
+            end=cursor+len(line.encode())
             if line.strip()=="$$$$":
                 block="".join(lines)
-                mol=block.split("M  END",1)
-                # Retain entire SDF record in metadata; parser receives just CTAB.
-                ctab=mol[0]+"M  END\n" if len(mol)==2 else block
-                yield lines[0].strip() if lines else "",ctab,{"line":start,"sdf_record":block},"mol"
-                lines=[]; start=i+1
-            else:
-                lines.append(line)
+                terminal=next((k for k,s in enumerate(lines) if s.rstrip("\r\n")=="M  END"),None)
+                ctab="".join(lines[:terminal+1]) if terminal is not None else ""
+                meta={"line":start,"end_line":i,"byte_start":start_byte,"byte_end":end,"sdf_record":block}
+                if terminal is None:meta["malformed"]=True
+                yield lines[0].strip() if lines else "",ctab,meta,"mol"
+                lines=[];start=i+1;start_byte=end
+            else:lines.append(line)
+            cursor=end
         if any(s.strip() for s in lines):
-            # Unterminated SDF must be recorded as invalid, not silently accepted.
-            yield "", "", {"line":start,"sdf_record":"".join(lines),"unterminated":True},"mol"
-    else:
-        raise DomainError("format","Unsupported file format")
+            yield "","",{"line":start,"byte_start":start_byte,"byte_end":len(data),"sdf_record":"".join(lines),"unterminated":True},"mol"
+    else:raise DomainError("format","Unsupported file format")
 
 def row_to_json(row):
     return {str(k):v for k,v in row.items()}

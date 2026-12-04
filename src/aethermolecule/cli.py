@@ -16,7 +16,7 @@ def main(argv=None):
     p.add_argument("--json",action="store_true",help="All results are JSON; accepted for explicit machine mode")
     sub=p.add_subparsers(dest="command",required=True)
     sub.add_parser("doctor")
-    for name in ("init","list","verify","import","inspect","descriptors","fingerprint","similar","search","conformers","backup"):
+    for name in ("init","list","verify","import","inspect","descriptors","fingerprint","similar","search","conformers","backup","analyze","parent-view"):
         q=sub.add_parser(name);q.add_argument("project")
         if name=="import":
             q.add_argument("file");q.add_argument("--format",default="auto");q.add_argument("--column",default="smiles")
@@ -31,6 +31,10 @@ def main(argv=None):
         if name=="conformers":
             q.add_argument("--seed",type=int,default=1729);q.add_argument("--count",type=int,default=4);q.add_argument("--force-field",default="none")
         if name=="backup":q.add_argument("destination")
+        if name=="analyze":
+            q.add_argument("--collection",default="default");q.add_argument("--cutoff",default="1/2")
+        if name=="parent-view":
+            q.add_argument("record");q.add_argument("--fragment",type=int,required=True);q.add_argument("--commit",action="store_true")
     server=sub.add_parser("serve")
     server.add_argument("project");server.add_argument("--port",type=int,default=8765)
     render=sub.add_parser("render")
@@ -48,7 +52,8 @@ def main(argv=None):
         c=a.command; code=0
         if c=="doctor":
             result={"python":sys.version,"platform":platform.platform(),"dependencies":{n:md.version(n) for n in ("rdkit","numpy","Pillow")},
-                    "ffmpeg_available":shutil.which("ffmpeg") is not None,"smoke":chemistry("identity",text="CCO")["smiles"]}
+                    "ffmpeg_available":shutil.which("ffmpeg") is not None,"smoke":chemistry("identity",text="CCO")["smiles"],
+                    "worker_memory":chemistry("resource_status")}
         else:
             db=Project(a.project,create=c=="init")
             if c=="serve":
@@ -63,6 +68,9 @@ def main(argv=None):
             elif c in ("descriptors","fingerprint"):result=db.cached(a.record,c)
             elif c=="similar":result=db.similarity(a.record,a.top,a.threshold)
             elif c=="backup":result=db.backup(a.destination)
+            elif c=="analyze":result=db.analyze(a.collection,a.cutoff)
+            elif c=="parent-view":
+                row=db.inspect(a.record);result=db.parent_view(a.record,row["revision"],a.fragment,a.commit)
             elif c=="conformers":
                 r=db.inspect(a.record)
                 if not r["graph"]:raise DomainError("invalid_graph","No graph")
